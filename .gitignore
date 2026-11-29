@@ -1,0 +1,19 @@
+# Secret environment files (NEVER commit these to GitHub!)
+.dev.vars
+.env
+.env.*
+!.dev.vars.example
+
+# Dependencies and build outputs
+node_modules/
+dist/
+build/
+
+# Cloudflare Wrangler local cache and state
+.wrangler/
+
+# macOS system files
+.DS_Store
+
+# Logs
+*.log

@@ -1,0 +1,20 @@
+# Example local secrets file for Cloudflare Workers (wrangler dev)
+#
+# HOW TO USE (in upcoming steps):
+# 1. Copy this file to `.dev.vars` (in the same `worker/` folder).
+# 2. Fill in your real keys inside `.dev.vars`.
+# 3. `.dev.vars` is listed in `.gitignore` so Git will NEVER upload it to GitHub.
+#
+# We will add each secret one step at a time as we integrate each service:
+
+# Step 2: Cloudflare Turnstile
+# TURNSTILE_SECRET_KEY=
+
+# Step 3: Supabase
+# SUPABASE_URL=
+# SUPABASE_SERVICE_ROLE_KEY=
+# IP_HASH_SALT=
+
+# Step 4: Resend
+# RESEND_API_KEY=
+# NOTIFICATION_EMAIL=
