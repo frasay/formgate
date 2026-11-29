@@ -57,12 +57,18 @@ async function withMockedFetch(mockHandler, fn) {
 function createDefaultMockFetch({
   site = DEMO_SITE,
   recentCount = 0,
+  monthlyUsage = null,
   turnstileSuccess = true,
   resendSuccess = true,
   onInsert,
   onEmail,
   onMarkEmailSent,
+  onMarkWarningSent,
 } = {}) {
+  const usageState = monthlyUsage
+    ? { ...monthlyUsage }
+    : { submission_count: 0, warned_80_at: null, warned_100_at: null };
+
   return async (url, init = {}) => {
     const href = String(url);
 
@@ -71,6 +77,35 @@ function createDefaultMockFetch({
       assert.equal(init.headers.Authorization, undefined);
       assert.equal(init.headers.apikey, TEST_ENV.SUPABASE_SERVICE_ROLE_KEY);
       return new Response(JSON.stringify(site ? [site] : []), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    // 1b. Supabase monthly usage lookup (GET /rest/v1/site_monthly_usage)
+    if (href.includes("/rest/v1/site_monthly_usage") && init.method === "GET") {
+      return new Response(
+        JSON.stringify(monthlyUsage ? [usageState] : []),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }
+      );
+    }
+
+    // 1c. Supabase monthly usage warning patch (PATCH /rest/v1/site_monthly_usage)
+    if (href.includes("/rest/v1/site_monthly_usage") && init.method === "PATCH") {
+      const patch = JSON.parse(init.body);
+      if (onMarkWarningSent) {
+        onMarkWarningSent(patch);
+      }
+      return new Response(null, { status: 204 });
+    }
+
+    // 1d. Supabase atomic counter increment RPC
+    if (href.includes("/rest/v1/rpc/increment_site_monthly_usage")) {
+      usageState.submission_count += 1;
+      return new Response(JSON.stringify([usageState]), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -451,6 +486,165 @@ test("POST /submit still returns 200 if Resend fails (submission remains safely 
       const data = await res.json();
       assert.equal(data.ok, true);
       assert.equal(emailSentPatched, false);
+    }
+  );
+});
+
+test("POST /submit supports multiple comma-separated notification emails per site", async () => {
+  let sentEmail = null;
+
+  await withMockedFetch(
+    createDefaultMockFetch({
+      site: {
+        ...DEMO_SITE,
+        notification_email: "first@example.com, second@example.com",
+      },
+      onEmail: (email) => {
+        sentEmail = email;
+      },
+    }),
+    async () => {
+      const res = await worker.fetch(
+        makeRequest("/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:3000",
+          },
+          body: JSON.stringify({
+            site_key: "demo-site",
+            name: "Guy Fraser",
+            email: "guy@example.com",
+            message: "Testing multiple notification recipients.",
+            turnstile_token: "valid-token",
+          }),
+        }),
+        TEST_ENV
+      );
+      assert.equal(res.status, 200);
+      assert.deepEqual(sentEmail.to, ["first@example.com", "second@example.com"]);
+    }
+  );
+});
+
+test("POST /submit sends 80% warning email once when site crosses 80% of monthly limit", async () => {
+  const emailsSent = [];
+  let warningPatch = null;
+
+  await withMockedFetch(
+    createDefaultMockFetch({
+      site: { ...DEMO_SITE, monthly_limit: 5 },
+      monthlyUsage: { submission_count: 3, warned_80_at: null, warned_100_at: null },
+      onEmail: (email) => emailsSent.push(email),
+      onMarkWarningSent: (patch) => {
+        warningPatch = patch;
+      },
+    }),
+    async () => {
+      const res = await worker.fetch(
+        makeRequest("/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:3000",
+          },
+          body: JSON.stringify({
+            site_key: "demo-site",
+            name: "Guy Fraser",
+            email: "guy@example.com",
+            message: "This is submission 4 of 5 (80%)!",
+            turnstile_token: "valid-token",
+          }),
+        }),
+        TEST_ENV
+      );
+      assert.equal(res.status, 200);
+      assert.equal(emailsSent.length, 2); // 1 normal notification + 1 80% warning
+      assert.ok(emailsSent[1].subject.includes("80%"));
+      assert.ok(warningPatch?.warned_80_at);
+    }
+  );
+});
+
+test("POST /submit sends 100% alert email once when site hits 100% of monthly limit", async () => {
+  const emailsSent = [];
+  let warningPatch = null;
+
+  await withMockedFetch(
+    createDefaultMockFetch({
+      site: { ...DEMO_SITE, monthly_limit: 5 },
+      monthlyUsage: {
+        submission_count: 4,
+        warned_80_at: "2026-11-29T00:00:00Z",
+        warned_100_at: null,
+      },
+      onEmail: (email) => emailsSent.push(email),
+      onMarkWarningSent: (patch) => {
+        warningPatch = patch;
+      },
+    }),
+    async () => {
+      const res = await worker.fetch(
+        makeRequest("/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:3000",
+          },
+          body: JSON.stringify({
+            site_key: "demo-site",
+            name: "Guy Fraser",
+            email: "guy@example.com",
+            message: "This is submission 5 of 5 (100%)!",
+            turnstile_token: "valid-token",
+          }),
+        }),
+        TEST_ENV
+      );
+      assert.equal(res.status, 200);
+      assert.equal(emailsSent.length, 2); // 1 normal notification + 1 100% alert
+      assert.ok(emailsSent[1].subject.includes("100%"));
+      assert.ok(warningPatch?.warned_100_at);
+    }
+  );
+});
+
+test("POST /submit rejects with 429 when monthly limit is already reached (no duplicate alert)", async () => {
+  const emailsSent = [];
+
+  await withMockedFetch(
+    createDefaultMockFetch({
+      site: { ...DEMO_SITE, monthly_limit: 5 },
+      monthlyUsage: {
+        submission_count: 5,
+        warned_80_at: "2026-11-29T00:00:00Z",
+        warned_100_at: "2026-11-29T01:00:00Z",
+      },
+      onEmail: (email) => emailsSent.push(email),
+    }),
+    async () => {
+      const res = await worker.fetch(
+        makeRequest("/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:3000",
+          },
+          body: JSON.stringify({
+            site_key: "demo-site",
+            name: "Guy Fraser",
+            email: "guy@example.com",
+            message: "This is submission 6 of 5 (should be blocked)!",
+            turnstile_token: "valid-token",
+          }),
+        }),
+        TEST_ENV
+      );
+      assert.equal(res.status, 429);
+      const data = await res.json();
+      assert.equal(data.ok, false);
+      assert.ok(data.error.toLowerCase().includes("monthly"));
+      assert.equal(emailsSent.length, 0);
     }
   );
 });

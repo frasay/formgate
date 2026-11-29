@@ -6,7 +6,7 @@
  * and (in Part 4) sends email notifications via Resend.
  */
 
-import { sendNotificationEmail } from "./email.js";
+import { sendNotificationEmail, sendUsageWarningEmail } from "./email.js";
 import {
   buildCorsHeaders,
   isOriginAllowed,
@@ -21,7 +21,10 @@ import {
 import {
   countRecentSubmissions,
   findActiveSite,
+  getSiteMonthlyUsage,
+  incrementSiteMonthlyUsage,
   insertSubmission,
+  markMonthlyWarningSent,
   markSubmissionEmailSent,
 } from "./supabase.js";
 import { verifyTurnstileToken } from "./turnstile.js";
@@ -34,6 +37,13 @@ import {
 // Reject overly large request bodies early (16 KB is plenty for a contact form)
 const MAX_BODY_BYTES = 16 * 1024;
 const SITE_KEY_PATTERN = /^[a-zA-Z0-9_-]{1,100}$/;
+
+/**
+ * Returns the current UTC month key in "YYYY-MM" format (e.g., "2026-11").
+ */
+function getCurrentMonthKey() {
+  return new Date().toISOString().slice(0, 7);
+}
 
 export default {
   /**
@@ -200,6 +210,62 @@ export default {
         }
 
         const submission = validation.data;
+        const recipientEmail =
+          site.notification_email || env.NOTIFICATION_EMAIL || "";
+        const monthKey = getCurrentMonthKey();
+        const monthlyLimit =
+          Number.isFinite(site.monthly_limit) && site.monthly_limit > 0
+            ? site.monthly_limit
+            : 500;
+
+        // ----------------------------------------------------------------
+        // Step B2: Monthly Submission Limit Check
+        // Rejects submissions once a site has reached 100% of its monthly cap.
+        // ----------------------------------------------------------------
+        const existingUsage = await getSiteMonthlyUsage(env, site.id, monthKey);
+        const currentMonthlyCount = existingUsage?.submission_count || 0;
+
+        if (currentMonthlyCount >= monthlyLimit) {
+          console.warn("[FormGate] Monthly limit reached for site:", {
+            site: site.public_key,
+            monthKey,
+            currentMonthlyCount,
+            monthlyLimit,
+          });
+
+          // If the site was already over limit (e.g. limit was lowered manually)
+          // and hasn't sent a 100% alert yet, send it once now.
+          if (existingUsage && !existingUsage.warned_100_at) {
+            const alertRes = await sendUsageWarningEmail({
+              apiKey: env.RESEND_API_KEY,
+              fromEmail: env.RESEND_FROM_EMAIL,
+              toEmail: recipientEmail,
+              siteName: site.name,
+              publicKey: site.public_key,
+              monthKey,
+              currentCount: currentMonthlyCount,
+              monthlyLimit,
+              threshold: 100,
+            });
+            if (alertRes.ok) {
+              try {
+                await markMonthlyWarningSent(env, site.id, monthKey, 100);
+              } catch (err) {
+                console.error("[FormGate] Could not mark warned_100_at:", err);
+              }
+            }
+          }
+
+          return jsonResponse(
+            {
+              ok: false,
+              error:
+                "This contact form has reached its monthly submission limit. Please try again next month.",
+            },
+            429,
+            siteCorsHeaders
+          );
+        }
 
         // ----------------------------------------------------------------
         // Layer 2 Spam Defense: Privacy-Friendly Rate Limiting
@@ -283,9 +349,6 @@ export default {
         // If Resend temporarily fails, we still return 200 OK because the
         // visitor's message is already safely stored in Supabase.
         // ----------------------------------------------------------------
-        const recipientEmail =
-          site.notification_email || env.NOTIFICATION_EMAIL || "";
-
         const emailResult = await sendNotificationEmail({
           apiKey: env.RESEND_API_KEY,
           fromEmail: env.RESEND_FROM_EMAIL,
@@ -308,6 +371,58 @@ export default {
               updateErr
             );
           }
+        }
+
+        // ----------------------------------------------------------------
+        // Step E: Increment Monthly Counter & Send 80% / 100% Warnings
+        // Wrapped safely so a counter/warning hiccup never breaks the visitor's
+        // confirmation after their message is already saved.
+        // ----------------------------------------------------------------
+        try {
+          const updatedUsage = await incrementSiteMonthlyUsage(
+            env,
+            site.id,
+            monthKey
+          );
+          const newCount = updatedUsage.submission_count || 0;
+          const usageRatio = newCount / monthlyLimit;
+
+          if (newCount >= monthlyLimit && !updatedUsage.warned_100_at) {
+            const warn100 = await sendUsageWarningEmail({
+              apiKey: env.RESEND_API_KEY,
+              fromEmail: env.RESEND_FROM_EMAIL,
+              toEmail: recipientEmail,
+              siteName: site.name,
+              publicKey: site.public_key,
+              monthKey,
+              currentCount: newCount,
+              monthlyLimit,
+              threshold: 100,
+            });
+            if (warn100.ok) {
+              await markMonthlyWarningSent(env, site.id, monthKey, 100);
+            }
+          } else if (usageRatio >= 0.8 && !updatedUsage.warned_80_at) {
+            const warn80 = await sendUsageWarningEmail({
+              apiKey: env.RESEND_API_KEY,
+              fromEmail: env.RESEND_FROM_EMAIL,
+              toEmail: recipientEmail,
+              siteName: site.name,
+              publicKey: site.public_key,
+              monthKey,
+              currentCount: newCount,
+              monthlyLimit,
+              threshold: 80,
+            });
+            if (warn80.ok) {
+              await markMonthlyWarningSent(env, site.id, monthKey, 80);
+            }
+          }
+        } catch (usageErr) {
+          console.error(
+            "[FormGate] Monthly usage counter/warning error:",
+            usageErr
+          );
         }
 
         return jsonResponse(

@@ -3,6 +3,7 @@
 .env
 .env.*
 !.dev.vars.example
+!.env.example
 
 # Dependencies and build outputs
 node_modules/

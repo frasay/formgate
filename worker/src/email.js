@@ -21,12 +21,25 @@ export function escapeHtml(value) {
 }
 
 /**
+ * Parses a single email string or comma-separated list of emails into an array.
+ */
+export function parseRecipientEmails(toEmail) {
+  if (Array.isArray(toEmail)) {
+    return toEmail.map((e) => String(e).trim()).filter(Boolean);
+  }
+  return String(toEmail || "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
+}
+
+/**
  * Sends a formatted contact form notification email via Resend.
  *
  * @param {object} params
  * @param {string} params.apiKey - Private RESEND_API_KEY from Worker secrets
  * @param {string} [params.fromEmail] - Sender address (defaults to onboarding@resend.dev)
- * @param {string} params.toEmail - Recipient email address (e.g., your Gmail)
+ * @param {string | string[]} params.toEmail - One or more comma-separated recipient emails
  * @param {string} params.siteName - Friendly name of the website that sent the form
  * @param {object} params.submission - Validated { name, email, subject, message }
  * @param {string} params.submissionId - Database UUID from Supabase
@@ -45,7 +58,8 @@ export async function sendNotificationEmail({
     return { ok: false, error: "RESEND_API_KEY is not configured." };
   }
 
-  if (!toEmail || !toEmail.trim()) {
+  const recipients = parseRecipientEmails(toEmail);
+  if (recipients.length === 0) {
     console.warn(
       "[FormGate] No notification email configured for this site; skipping email."
     );
@@ -103,7 +117,7 @@ export async function sendNotificationEmail({
       },
       body: JSON.stringify({
         from: (fromEmail || "").trim() || DEFAULT_FROM_EMAIL,
-        to: [toEmail.trim()],
+        to: recipients,
         reply_to: submission.email,
         subject: `[${siteName || "FormGate"}] ${submission.subject}`,
         html: htmlBody,
@@ -124,6 +138,106 @@ export async function sendNotificationEmail({
     return { ok: true, id: result.id };
   } catch (err) {
     console.error("[FormGate] Network error sending Resend email:", err);
+    return { ok: false, error: "Network error calling Resend." };
+  }
+}
+
+/**
+ * Sends a monthly limit warning email (80% or 100%) to the site's notification recipient(s).
+ */
+export async function sendUsageWarningEmail({
+  apiKey,
+  fromEmail,
+  toEmail,
+  siteName,
+  publicKey,
+  monthKey,
+  currentCount,
+  monthlyLimit,
+  threshold,
+}) {
+  if (!apiKey || !apiKey.trim()) {
+    return { ok: false, error: "RESEND_API_KEY is not configured." };
+  }
+
+  const recipients = parseRecipientEmails(toEmail);
+  if (recipients.length === 0) {
+    return { ok: false, error: "No notification email configured." };
+  }
+
+  const percent = Math.min(100, Math.round((currentCount / monthlyLimit) * 100));
+  const isLimitReached = threshold === 100;
+
+  const safeSiteName = escapeHtml(siteName || publicKey || "FormGate");
+  const safePublicKey = escapeHtml(publicKey || "");
+  const safeMonth = escapeHtml(monthKey);
+
+  const subject = isLimitReached
+    ? `[FormGate Alert] ${siteName} reached 100% of its monthly limit`
+    : `[FormGate Warning] ${siteName} reached ${percent}% of its monthly limit`;
+
+  const headline = isLimitReached
+    ? `Monthly submission limit reached (${currentCount} / ${monthlyLimit})`
+    : `Approaching monthly submission limit (${currentCount} / ${monthlyLimit})`;
+
+  const detailLine = isLimitReached
+    ? `Your website "${safeSiteName}" (<code>${safePublicKey}</code>) has reached 100% of its monthly limit for ${safeMonth}. New submissions will be paused until next month unless you raise the limit in your FormGate Admin Dashboard.`
+    : `Your website "${safeSiteName}" (<code>${safePublicKey}</code>) has used ${percent}% of its monthly limit for ${safeMonth}. You can raise the limit anytime in your FormGate Admin Dashboard.`;
+
+  const accentColor = isLimitReached ? "#dc2626" : "#d97706";
+
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #1e293b; max-width: 600px; line-height: 1.6;">
+      <div style="border-left: 4px solid ${accentColor}; padding-left: 14px; margin-bottom: 16px;">
+        <h2 style="margin: 0 0 6px; color: #0f172a;">${headline}</h2>
+        <p style="margin: 0; color: #475569;">Month: ${safeMonth}</p>
+      </div>
+      <p>${detailLine}</p>
+      <p style="font-size: 13px; color: #64748b; margin-top: 20px;">
+        — FormGate Automated Usage Monitor
+      </p>
+    </div>
+  `.trim();
+
+  const textBody = [
+    headline,
+    `Website: ${siteName} (${publicKey})`,
+    `Month: ${monthKey}`,
+    "",
+    isLimitReached
+      ? "New submissions are paused until next month unless you raise the limit in your FormGate Admin Dashboard."
+      : "You can raise the limit anytime in your FormGate Admin Dashboard.",
+  ].join("\n");
+
+  try {
+    const response = await fetch(RESEND_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey.trim()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: (fromEmail || "").trim() || DEFAULT_FROM_EMAIL,
+        to: recipients,
+        subject,
+        html: htmlBody,
+        text: textBody,
+      }),
+    });
+
+    if (!response.ok) {
+      const details = await response.text();
+      console.error(
+        `[FormGate] Resend usage warning error (${response.status}):`,
+        details
+      );
+      return { ok: false, error: `Resend returned ${response.status}` };
+    }
+
+    const result = await response.json();
+    return { ok: true, id: result.id };
+  } catch (err) {
+    console.error("[FormGate] Network error sending usage warning:", err);
     return { ok: false, error: "Network error calling Resend." };
   }
 }

@@ -1,0 +1,632 @@
+import React, { useEffect, useState } from "react";
+import { supabase } from "../supabaseClient.js";
+import EmbedCodeModal from "./EmbedCodeModal.jsx";
+
+const PUBLIC_KEY_PATTERN = /^[a-zA-Z0-9_-]{3,100}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/**
+ * Generates a readable, collision-resistant public key like "fg_my_site_4f8a2c".
+ */
+function generatePublicKey(siteName = "") {
+  const slug = siteName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 20);
+
+  const randomBytes = new Uint8Array(4);
+  crypto.getRandomValues(randomBytes);
+  const suffix = Array.from(randomBytes, (b) =>
+    b.toString(16).padStart(2, "0")
+  ).join("");
+
+  return slug ? `fg_${slug}_${suffix}` : `fg_site_${suffix}`;
+}
+
+/**
+ * Cleans multi-line allowed origins input into valid origin URLs (no trailing slash).
+ */
+function parseOriginsInput(text) {
+  const lines = text
+    .split(/[\n,]+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const normalized = [];
+  for (const line of lines) {
+    try {
+      const parsed = new URL(line);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { error: `Origin must start with http:// or https:// (${line})` };
+      }
+      if (!normalized.includes(parsed.origin)) {
+        normalized.push(parsed.origin);
+      }
+    } catch {
+      return {
+        error: `Invalid origin URL: "${line}". Example: https://frasay.github.io`,
+      };
+    }
+  }
+
+  if (normalized.length === 0) {
+    return { error: "Please enter at least one allowed origin URL." };
+  }
+
+  return { origins: normalized };
+}
+
+/**
+ * Cleans and validates optional comma-separated notification emails.
+ */
+function parseNotificationEmails(text) {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { value: null };
+  }
+
+  const emails = trimmed
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+  for (const email of emails) {
+    if (!EMAIL_PATTERN.test(email)) {
+      return { error: `Invalid email address: "${email}"` };
+    }
+  }
+
+  return { value: emails.join(", ") };
+}
+
+const EMPTY_FORM = {
+  name: "",
+  public_key: "",
+  allowed_origins_text: "https://frasay.github.io\nhttp://localhost:3000",
+  notification_email: "",
+  monthly_limit: "500",
+  is_active: true,
+};
+
+/**
+ * Websites & Public Key Management view:
+ * - List all websites owned by the logged-in admin.
+ * - Create new websites with auto-generated public keys.
+ * - Edit allowed origins, notification email(s), monthly limits, and active status.
+ * - Copy ready-to-use HTML/JS embed snippets.
+ */
+export default function SitesManager({ userId }) {
+  const [sites, setSites] = useState([]);
+  const [usageBySiteId, setUsageBySiteId] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
+  const [copiedKeyId, setCopiedKeyId] = useState(null);
+
+  const [showForm, setShowForm] = useState(false);
+  const [editingSite, setEditingSite] = useState(null);
+  const [formState, setFormState] = useState(EMPTY_FORM);
+  const [embedSite, setEmbedSite] = useState(null);
+
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+
+  async function loadSites() {
+    setLoading(true);
+    setError("");
+    try {
+      const [sitesRes, usageRes] = await Promise.all([
+        supabase
+          .from("sites")
+          .select(
+            "id, public_key, name, allowed_origins, notification_email, monthly_limit, is_active, created_at"
+          )
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("site_monthly_usage")
+          .select("site_id, submission_count, warned_80_at, warned_100_at")
+          .eq("month_key", currentMonthKey),
+      ]);
+
+      if (sitesRes.error) throw sitesRes.error;
+      setSites(sitesRes.data || []);
+
+      // If Stage 2C SQL hasn't been run yet, fail gracefully with 0 counts
+      if (!usageRes.error && Array.isArray(usageRes.data)) {
+        const map = {};
+        for (const row of usageRes.data) {
+          map[row.site_id] = row;
+        }
+        setUsageBySiteId(map);
+      } else {
+        setUsageBySiteId({});
+      }
+    } catch (err) {
+      console.error("[FormGate Dashboard] Failed to load sites:", err);
+      setError(err.message || "Could not load websites.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadSites();
+  }, []);
+
+  function openCreateForm() {
+    setEditingSite(null);
+    setError("");
+    setSuccessMsg("");
+    setFormState({
+      ...EMPTY_FORM,
+      public_key: generatePublicKey(""),
+    });
+    setShowForm(true);
+  }
+
+  function openEditForm(site) {
+    setEditingSite(site);
+    setError("");
+    setSuccessMsg("");
+    setFormState({
+      name: site.name || "",
+      public_key: site.public_key || "",
+      allowed_origins_text: (site.allowed_origins || []).join("\n"),
+      notification_email: site.notification_email || "",
+      monthly_limit: String(site.monthly_limit || 500),
+      is_active: Boolean(site.is_active),
+    });
+    setShowForm(true);
+  }
+
+  function closeForm() {
+    setShowForm(false);
+    setEditingSite(null);
+  }
+
+  async function handleSaveSite(event) {
+    event.preventDefault();
+    setError("");
+    setSuccessMsg("");
+
+    const name = formState.name.trim();
+    const publicKey = formState.public_key.trim();
+    const monthlyLimit = Number.parseInt(formState.monthly_limit, 10);
+
+    if (name.length < 2) {
+      setError("Please enter a website name (at least 2 characters).");
+      return;
+    }
+
+    if (!PUBLIC_KEY_PATTERN.test(publicKey)) {
+      setError(
+        "Public key must be 3–100 characters using only letters, numbers, hyphens, or underscores."
+      );
+      return;
+    }
+
+    const originCheck = parseOriginsInput(formState.allowed_origins_text);
+    if (originCheck.error) {
+      setError(originCheck.error);
+      return;
+    }
+
+    const emailCheck = parseNotificationEmails(formState.notification_email);
+    if (emailCheck.error) {
+      setError(emailCheck.error);
+      return;
+    }
+
+    if (!Number.isFinite(monthlyLimit) || monthlyLimit < 1 || monthlyLimit > 1000000) {
+      setError("Monthly submission limit must be a positive number.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const payload = {
+        name,
+        public_key: publicKey,
+        allowed_origins: originCheck.origins,
+        notification_email: emailCheck.value,
+        monthly_limit: monthlyLimit,
+        is_active: formState.is_active,
+      };
+
+      if (editingSite) {
+        const { error: updateError } = await supabase
+          .from("sites")
+          .update(payload)
+          .eq("id", editingSite.id);
+
+        if (updateError) throw updateError;
+        setSuccessMsg(`Updated "${name}".`);
+      } else {
+        const { error: insertError } = await supabase.from("sites").insert({
+          ...payload,
+          owner_id: userId,
+        });
+
+        if (insertError) throw insertError;
+        setSuccessMsg(`Created "${name}"! Click "Embed Code" to copy its HTML snippet.`);
+      }
+
+      closeForm();
+      await loadSites();
+    } catch (err) {
+      console.error("[FormGate Dashboard] Save site failed:", err);
+      if (err.code === "23505") {
+        setError(
+          `The public key "${publicKey}" is already in use. Click "Generate Key" to pick a unique one.`
+        );
+      } else {
+        setError(err.message || "Could not save website.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggleActive(site) {
+    setError("");
+    setSuccessMsg("");
+    try {
+      const nextActive = !site.is_active;
+      const { error: updateError } = await supabase
+        .from("sites")
+        .update({ is_active: nextActive })
+        .eq("id", site.id);
+
+      if (updateError) throw updateError;
+
+      setSites((prev) =>
+        prev.map((item) =>
+          item.id === site.id ? { ...item, is_active: nextActive } : item
+        )
+      );
+      setSuccessMsg(
+        nextActive
+          ? `"${site.name}" is now active and accepting submissions.`
+          : `"${site.name}" is paused and will reject new submissions.`
+      );
+    } catch (err) {
+      setError(err.message || "Could not update website status.");
+    }
+  }
+
+  async function handleDeleteSite(site) {
+    const confirmed = window.confirm(
+      `Delete "${site.name}" (${site.public_key})?\n\nWARNING: This will also permanently delete all form submissions belonging to this website.`
+    );
+    if (!confirmed) return;
+
+    setError("");
+    setSuccessMsg("");
+    try {
+      const { error: deleteError } = await supabase
+        .from("sites")
+        .delete()
+        .eq("id", site.id);
+
+      if (deleteError) throw deleteError;
+
+      setSites((prev) => prev.filter((item) => item.id !== site.id));
+      setSuccessMsg(`Deleted "${site.name}".`);
+    } catch (err) {
+      setError(err.message || "Could not delete website.");
+    }
+  }
+
+  async function handleCopyKey(site) {
+    await navigator.clipboard.writeText(site.public_key);
+    setCopiedKeyId(site.id);
+    setTimeout(() => setCopiedKeyId(null), 1800);
+  }
+
+  return (
+    <div className="sites-wrapper">
+      <header className="section-header">
+        <div>
+          <h1>Your Websites</h1>
+          <p className="muted">
+            Register each static website here to give it its own public key,
+            allowed origins, and monthly limit.
+          </p>
+        </div>
+        <button type="button" className="btn-primary" onClick={openCreateForm}>
+          + Add Website
+        </button>
+      </header>
+
+      {error && <div className="alert-error">{error}</div>}
+      {successMsg && <div className="alert-success">{successMsg}</div>}
+
+      {/* Add / Edit Website Form Card */}
+      {showForm && (
+        <section className="site-form-card">
+          <div className="site-form-header">
+            <h2>{editingSite ? `Edit "${editingSite.name}"` : "Add New Website"}</h2>
+            <button type="button" className="btn-secondary" onClick={closeForm}>
+              Cancel
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveSite} className="site-form-grid">
+            <label className="form-label">
+              Website Name *
+              <input
+                type="text"
+                value={formState.name}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, name: e.target.value }))
+                }
+                placeholder="e.g., My Portfolio Website"
+                required
+              />
+            </label>
+
+            <div className="form-label">
+              <span>Public Site Key *</span>
+              <div className="key-input-row">
+                <input
+                  type="text"
+                  value={formState.public_key}
+                  onChange={(e) =>
+                    setFormState((prev) => ({
+                      ...prev,
+                      public_key: e.target.value,
+                    }))
+                  }
+                  placeholder="fg_portfolio_1234abcd"
+                  required
+                />
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() =>
+                    setFormState((prev) => ({
+                      ...prev,
+                      public_key: generatePublicKey(prev.name),
+                    }))
+                  }
+                >
+                  Generate Key
+                </button>
+              </div>
+              <small className="field-hint">
+                Safe to place in HTML (acts like a public mailbox ID, not a secret).
+              </small>
+            </div>
+
+            <label className="form-label span-full">
+              Allowed Origins (one URL per line) *
+              <textarea
+                rows="3"
+                value={formState.allowed_origins_text}
+                onChange={(e) =>
+                  setFormState((prev) => ({
+                    ...prev,
+                    allowed_origins_text: e.target.value,
+                  }))
+                }
+                placeholder={"https://frasay.github.io\nhttp://localhost:3000"}
+                required
+              />
+              <small className="field-hint">
+                Use only the scheme + domain (no path or trailing slash), e.g.{" "}
+                <code>https://frasay.github.io</code>.
+              </small>
+            </label>
+
+            <label className="form-label">
+              Notification Email(s) (optional)
+              <input
+                type="text"
+                value={formState.notification_email}
+                onChange={(e) =>
+                  setFormState((prev) => ({
+                    ...prev,
+                    notification_email: e.target.value,
+                  }))
+                }
+                placeholder="Leave blank to use your default Gmail"
+              />
+              <small className="field-hint">
+                Separate multiple emails with commas. (Extra addresses require a
+                verified custom domain in Resend.)
+              </small>
+            </label>
+
+            <label className="form-label">
+              Monthly Submission Limit *
+              <input
+                type="number"
+                min="1"
+                max="1000000"
+                value={formState.monthly_limit}
+                onChange={(e) =>
+                  setFormState((prev) => ({
+                    ...prev,
+                    monthly_limit: e.target.value,
+                  }))
+                }
+                required
+              />
+              <small className="field-hint">
+                FormGate sends warning emails at 80% and 100%, and pauses new
+                submissions at 100% until next month.
+              </small>
+            </label>
+
+            <label className="checkbox-label span-full">
+              <input
+                type="checkbox"
+                checked={formState.is_active}
+                onChange={(e) =>
+                  setFormState((prev) => ({
+                    ...prev,
+                    is_active: e.target.checked,
+                  }))
+                }
+              />
+              <span>Website is active (accepting new form submissions)</span>
+            </label>
+
+            <div className="form-actions span-full">
+              <button type="submit" className="btn-primary" disabled={saving}>
+                {saving
+                  ? "Saving..."
+                  : editingSite
+                  ? "Save Changes"
+                  : "Create Website"}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={closeForm}
+                disabled={saving}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* Registered Websites Grid */}
+      {loading ? (
+        <div className="detail-empty">Loading websites...</div>
+      ) : sites.length === 0 ? (
+        <div className="detail-empty">
+          <h3>No websites yet</h3>
+          <p className="muted">
+            Click <strong>+ Add Website</strong> above to register your first
+            static website.
+          </p>
+        </div>
+      ) : (
+        <section className="sites-grid">
+          {sites.map((site) => (
+            <article key={site.id} className="site-card">
+              <header className="site-card-header">
+                <div>
+                  <h3>{site.name}</h3>
+                  <div className="site-key-row">
+                    <code>{site.public_key}</code>
+                    <button
+                      type="button"
+                      className="btn-link"
+                      onClick={() => handleCopyKey(site)}
+                    >
+                      {copiedKeyId === site.id ? "Copied!" : "Copy"}
+                    </button>
+                  </div>
+                </div>
+                <span
+                  className={`pill ${
+                    site.is_active ? "pill-email-ok" : "pill-archived"
+                  }`}
+                >
+                  {site.is_active ? "Active" : "Paused"}
+                </span>
+              </header>
+
+              <div className="site-meta-list">
+                <div>
+                  <span className="meta-label">Allowed Origins:</span>
+                  <div className="origins-list">
+                    {(site.allowed_origins || []).map((origin) => (
+                      <code key={origin}>{origin}</code>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="meta-label">Notification Email(s):</span>{" "}
+                  <span>
+                    {site.notification_email || "Default (Worker NOTIFICATION_EMAIL)"}
+                  </span>
+                </div>
+
+                <div>
+                  <span className="meta-label">Monthly Usage ({currentMonthKey}):</span>
+                  {(() => {
+                    const usage = usageBySiteId[site.id];
+                    const used = usage?.submission_count || 0;
+                    const limit = site.monthly_limit || 500;
+                    const pct = Math.min(100, Math.round((used / limit) * 100));
+                    const barClass =
+                      used >= limit
+                        ? "usage-full"
+                        : used / limit >= 0.8
+                        ? "usage-warn"
+                        : "usage-ok";
+                    return (
+                      <div className="usage-block">
+                        <div className="usage-numbers">
+                          <span>
+                            <strong>{used}</strong> / {limit} submissions ({pct}%)
+                          </span>
+                          <div className="usage-badges">
+                            {usage?.warned_100_at && (
+                              <span className="pill pill-spam">100% alert sent</span>
+                            )}
+                            {!usage?.warned_100_at && usage?.warned_80_at && (
+                              <span className="pill pill-email-pending">
+                                80% warning sent
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="usage-bar-track">
+                          <div
+                            className={`usage-bar-fill ${barClass}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              <footer className="site-card-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => setEmbedSite(site)}
+                >
+                  Embed Code
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => openEditForm(site)}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => handleToggleActive(site)}
+                >
+                  {site.is_active ? "Pause" : "Activate"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={() => handleDeleteSite(site)}
+                >
+                  Delete
+                </button>
+              </footer>
+            </article>
+          ))}
+        </section>
+      )}
+
+      <EmbedCodeModal site={embedSite} onClose={() => setEmbedSite(null)} />
+    </div>
+  );
+}

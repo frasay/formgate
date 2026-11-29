@@ -173,3 +173,102 @@ export async function markSubmissionEmailSent(env, submissionId) {
     );
   }
 }
+
+/**
+ * Reads the current monthly submission counter and warning flags for a site.
+ * Returns null if the site has had 0 submissions so far this month.
+ */
+export async function getSiteMonthlyUsage(env, siteId, monthKey) {
+  const { baseUrl, secretKey } = getSupabaseConfig(env);
+  const query = new URLSearchParams({
+    site_id: `eq.${siteId}`,
+    month_key: `eq.${monthKey}`,
+    select: "submission_count,warned_80_at,warned_100_at",
+    limit: "1",
+  });
+
+  const response = await fetch(
+    `${baseUrl}/rest/v1/site_monthly_usage?${query.toString()}`,
+    {
+      method: "GET",
+      headers: buildSupabaseHeaders(secretKey),
+    }
+  );
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(
+      `Supabase monthly usage lookup failed (${response.status}): ${details}`
+    );
+  }
+
+  const rows = await response.json();
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+/**
+ * Atomically increments a site's monthly submission count by 1 via PostgreSQL RPC.
+ * Returns { submission_count, warned_80_at, warned_100_at }.
+ */
+export async function incrementSiteMonthlyUsage(env, siteId, monthKey) {
+  const { baseUrl, secretKey } = getSupabaseConfig(env);
+
+  const response = await fetch(
+    `${baseUrl}/rest/v1/rpc/increment_site_monthly_usage`,
+    {
+      method: "POST",
+      headers: buildSupabaseHeaders(secretKey),
+      body: JSON.stringify({
+        p_site_id: siteId,
+        p_month_key: monthKey,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(
+      `Supabase monthly usage increment failed (${response.status}): ${details}`
+    );
+  }
+
+  const rows = await response.json();
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("Supabase monthly usage increment returned no row.");
+  }
+
+  return rows[0];
+}
+
+/**
+ * Records that an 80% or 100% monthly limit warning email has been sent
+ * so the owner is notified at most once per threshold per month.
+ */
+export async function markMonthlyWarningSent(env, siteId, monthKey, threshold) {
+  const { baseUrl, secretKey } = getSupabaseConfig(env);
+  const query = new URLSearchParams({
+    site_id: `eq.${siteId}`,
+    month_key: `eq.${monthKey}`,
+  });
+
+  const field = threshold === 100 ? "warned_100_at" : "warned_80_at";
+
+  const response = await fetch(
+    `${baseUrl}/rest/v1/site_monthly_usage?${query.toString()}`,
+    {
+      method: "PATCH",
+      headers: buildSupabaseHeaders(secretKey),
+      body: JSON.stringify({
+        [field]: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const details = await response.text();
+    throw new Error(
+      `Supabase warning flag update failed (${response.status}): ${details}`
+    );
+  }
+}
