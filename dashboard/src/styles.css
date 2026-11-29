@@ -1980,3 +1980,435 @@ select:focus {
 .active-field-pill button:hover {
   color: var(--danger-solid);
 }
+
+/* ============================================================================
+   Inbox vs. Spam Line Chart
+   ============================================================================ */
+
+.chart-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 1.35rem 1.5rem 1.1rem;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.chart-legend-group {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 1.15rem;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.legend-dot-inbox {
+  background: var(--accent);
+}
+
+.legend-dot-spam {
+  background: #e11d48;
+}
+
+.legend-name {
+  font-weight: 500;
+}
+
+.legend-count {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.chart-scope {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.chart-header-right {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.chart-period-label {
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  color: var(--text-muted);
+}
+
+.chart-range-tabs {
+  display: inline-flex;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.16rem;
+  gap: 0.12rem;
+}
+
+.range-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0.24rem 0.52rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.range-btn:hover {
+  color: var(--text-primary);
+}
+
+.range-btn.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.chart-canvas-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.chart-grid-line {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.chart-grid-baseline {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.chart-crosshair {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart-axis-text {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  user-select: none;
+}
+
+.chart-axis-active {
+  fill: var(--text-primary);
+  font-weight: 600;
+}
+
+.chart-line-inbox {
+  stroke: var(--accent);
+  stroke-width: 2.3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-line-spam {
+  stroke: #e11d48;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-dot-inbox {
+  fill: var(--accent);
+  stroke: var(--bg-surface);
+  stroke-width: 1.8;
+  transition: r 0.12s ease;
+}
+
+.chart-dot-spam {
+  fill: #e11d48;
+  stroke: var(--bg-surface);
+  stroke-width: 1.8;
+  transition: r 0.12s ease;
+}
+
+.chart-hit-col {
+  cursor: crosshair;
+}
+
+.chart-tooltip {
+  position: absolute;
+  top: 8px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: #141412;
+  color: #f5f5ef;
+  border: 1px solid rgba(246, 181, 0, 0.45);
+  border-radius: 8px;
+  padding: 0.55rem 0.78rem;
+  min-width: 136px;
+  box-shadow: var(--shadow-toast);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  z-index: 10;
+}
+
+.tooltip-date {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #a8a89e;
+  margin-bottom: 0.15rem;
+}
+
+.tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.tooltip-row strong {
+  margin-left: auto;
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+}
+
+.chart-skeleton {
+  height: 170px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.1rem;
+  padding: 0 1rem;
+}
+
+/* ============================================================================
+   SaaS Tool Guides Sub-Tab & Print Styling
+   ============================================================================ */
+
+.guide-subnav {
+  display: inline-flex;
+  align-self: flex-start;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem;
+  gap: 0.2rem;
+  flex-wrap: wrap;
+}
+
+.saas-guides-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.saas-guides-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1.15rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-softer);
+  border: 1px solid var(--accent-border);
+  font-size: 0.87rem;
+  color: var(--text-primary);
+}
+
+.saas-cheatsheet-card,
+.saas-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 1.65rem;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.saas-cheatsheet-card h2,
+.saas-card h2 {
+  font-size: 1.3rem;
+}
+
+.cheatsheet-table-wrap {
+  overflow-x: auto;
+}
+
+.cheatsheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.cheatsheet-table th {
+  text-align: left;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.cheatsheet-table td {
+  padding: 0.75rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  vertical-align: top;
+}
+
+.cheatsheet-table tr:last-child td {
+  border-bottom: none;
+}
+
+.saas-cards-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.saas-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.saas-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+}
+
+.saas-links {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.saas-role {
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.saas-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.saas-col {
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 1rem 1.15rem;
+}
+
+.saas-col-warn {
+  background: var(--accent-softer);
+  border-color: var(--accent-border);
+}
+
+.saas-list {
+  margin: 0.4rem 0 0;
+  padding-left: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.saas-card-footer {
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.83rem;
+  color: var(--text-muted);
+}
+
+@media print {
+  .sidebar,
+  .mobile-header,
+  .toast-stack,
+  .no-print {
+    display: none !important;
+  }
+
+  .studio-shell {
+    display: block !important;
+  }
+
+  .studio-main {
+    padding: 0 !important;
+  }
+
+  .saas-card,
+  .saas-cheatsheet-card {
+    box-shadow: none !important;
+    break-inside: avoid;
+    margin-bottom: 14px;
+  }
+}

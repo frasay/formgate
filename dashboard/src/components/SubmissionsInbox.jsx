@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient.js";
 import { Icon } from "./BrandAndIcons.jsx";
+import SubmissionsChart from "./SubmissionsChart.jsx";
 import SubmissionDetail from "./SubmissionDetail.jsx";
 
 const STATUS_TABS = [
@@ -121,6 +122,16 @@ export default function SubmissionsInbox({ onUnreadCountChange, onNotify }) {
       onUnreadCountChange(counts.unread);
     }
   }, [counts.unread, onUnreadCountChange]);
+
+  const chartSubmissions = useMemo(() => {
+    if (siteFilter === "all") return submissions;
+    return submissions.filter((sub) => sub.site_id === siteFilter);
+  }, [submissions, siteFilter]);
+
+  const activeSiteLabel =
+    siteFilter === "all"
+      ? "All Websites"
+      : siteNameById[siteFilter] || "Selected Website";
 
   const filteredSubmissions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -269,6 +280,13 @@ export default function SubmissionsInbox({ onUnreadCountChange, onNotify }) {
       </section>
 
       {error && <div className="alert-error">{error}</div>}
+
+      {/* Last 30 Days: Inbox vs Spam Line Chart */}
+      <SubmissionsChart
+        submissions={chartSubmissions}
+        siteLabel={activeSiteLabel}
+        loading={loading}
+      />
 
       {/* Filter & Search Bar */}
       <section className="toolbar">

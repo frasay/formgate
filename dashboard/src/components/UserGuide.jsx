@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient.js";
 import { Icon } from "./BrandAndIcons.jsx";
 import FormSnippetBuilder from "./FormSnippetBuilder.jsx";
+import SaasToolGuides from "./SaasToolGuides.jsx";
 
 const SAMPLE_CSS_SNIPPET = `/* Example: Match FormGate to your website's own fonts & colors */
 #formgate-form {
@@ -35,6 +36,7 @@ const SAMPLE_CSS_SNIPPET = `/* Example: Match FormGate to your website's own fon
  * on any static website, complete with a live snippet generator for your sites.
  */
 export default function UserGuide({ onCreateWebsite, onNotify }) {
+  const [guideSection, setGuideSection] = useState("forms");
   const [sites, setSites] = useState([]);
   const [selectedSiteId, setSelectedSiteId] = useState("");
   const [turnstileTheme, setTurnstileTheme] = useState("auto");
@@ -74,13 +76,13 @@ export default function UserGuide({ onCreateWebsite, onNotify }) {
           <span className="eyebrow">Documentation</span>
           <h1>User Guide</h1>
           <p className="page-subtitle">
-            Everything you need to create a new form, connect it to any static
-            website, and style it to match your brand.
+            Build custom forms for your websites and quickly reference how
+            Cloudflare, Supabase, Resend, and GitHub work together.
           </p>
         </div>
         <button
           type="button"
-          className="btn-primary"
+          className="btn-primary no-print"
           onClick={onCreateWebsite}
         >
           <Icon name="plus" size={16} />
@@ -88,7 +90,32 @@ export default function UserGuide({ onCreateWebsite, onNotify }) {
         </button>
       </header>
 
-      {/* Step 1 */}
+      <div className="guide-subnav no-print" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={guideSection === "forms"}
+          className={`tab-btn ${guideSection === "forms" ? "active" : ""}`}
+          onClick={() => setGuideSection("forms")}
+        >
+          Create &amp; Embed Forms
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={guideSection === "saas"}
+          className={`tab-btn ${guideSection === "saas" ? "active" : ""}`}
+          onClick={() => setGuideSection("saas")}
+        >
+          SaaS Tool Guides (Cloudflare · Supabase · Resend · GitHub)
+        </button>
+      </div>
+
+      {guideSection === "saas" ? (
+        <SaasToolGuides />
+      ) : (
+        <>
+          {/* Step 1 */}
       <section className="guide-step">
         <div className="step-num">01</div>
         <div className="step-body">
@@ -292,6 +319,8 @@ export default function UserGuide({ onCreateWebsite, onNotify }) {
           </div>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }
