@@ -201,6 +201,20 @@ test("GET /health returns 200 healthy status", async () => {
   assert.equal(data.status, "healthy");
 });
 
+test("GET /formgate.js serves the drop-in client helper script", async () => {
+  const res = await worker.fetch(makeRequest("/formgate.js"), TEST_ENV);
+  assert.equal(res.status, 200);
+  assert.ok(
+    (res.headers.get("Content-Type") || "").includes("application/javascript")
+  );
+  assert.equal(res.headers.get("Access-Control-Allow-Origin"), "*");
+  const script = await res.text();
+  assert.ok(script.includes("form[data-formgate]"));
+  assert.ok(script.includes("window.FormGate"));
+  // Verify the served JS parses cleanly without syntax errors
+  assert.doesNotThrow(() => new Function(script));
+});
+
 test("OPTIONS /submit returns 204 with CORS preflight headers", async () => {
   const res = await worker.fetch(
     makeRequest("/submit", {

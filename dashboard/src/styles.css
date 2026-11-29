@@ -769,6 +769,13 @@ select:focus {
   max-width: 580px;
 }
 
+.page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
 /* ============================================================================
    KPI Strip & Toolbar
    ============================================================================ */

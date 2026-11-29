@@ -6,6 +6,7 @@
  * and (in Part 4) sends email notifications via Resend.
  */
 
+import { FORMGATE_CLIENT_JS } from "./clientScript.js";
 import { sendNotificationEmail, sendUsageWarningEmail } from "./email.js";
 import {
   buildCorsHeaders,
@@ -72,6 +73,22 @@ export default {
           200,
           fallbackCorsHeaders
         );
+      }
+
+      // ------------------------------------------------------------------
+      // 1b. Drop-in Client Helper Script: GET /formgate.js
+      // Allows any website to connect a form using just data-formgate="..."
+      // ------------------------------------------------------------------
+      if (url.pathname === "/formgate.js" && request.method === "GET") {
+        return new Response(FORMGATE_CLIENT_JS, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/javascript; charset=utf-8",
+            "Cache-Control": "public, max-age=3600",
+            "Access-Control-Allow-Origin": "*",
+            "X-Content-Type-Options": "nosniff",
+          },
+        });
       }
 
       // ------------------------------------------------------------------

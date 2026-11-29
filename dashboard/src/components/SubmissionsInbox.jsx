@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient.js";
+import { exportSubmissionsToCsv } from "../utils/exportCsv.js";
 import { Icon } from "./BrandAndIcons.jsx";
 import SubmissionsChart from "./SubmissionsChart.jsx";
 import SubmissionDetail from "./SubmissionDetail.jsx";
@@ -234,6 +235,23 @@ export default function SubmissionsInbox({ onUnreadCountChange, onNotify }) {
     }
   }
 
+  function handleExportCsv() {
+    if (filteredSubmissions.length === 0) return;
+    const count = exportSubmissionsToCsv({
+      submissions: filteredSubmissions,
+      siteNameById,
+      scopeLabel:
+        statusFilter === "all"
+          ? activeSiteLabel
+          : `${activeSiteLabel}-${statusFilter}`,
+    });
+    if (onNotify) {
+      onNotify(
+        `Exported ${count} submission${count === 1 ? "" : "s"} to CSV`
+      );
+    }
+  }
+
   return (
     <div className="inbox-wrapper">
       <header className="page-header">
@@ -244,15 +262,32 @@ export default function SubmissionsInbox({ onUnreadCountChange, onNotify }) {
             Review verified messages delivered across all connected websites.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={() => loadData(true)}
-          disabled={loading}
-        >
-          <Icon name="refresh" size={15} />
-          <span>{loading ? "Refreshing..." : "Refresh"}</span>
-        </button>
+        <div className="page-header-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={handleExportCsv}
+            disabled={loading || filteredSubmissions.length === 0}
+            title="Export the currently filtered submissions as a CSV spreadsheet"
+          >
+            <Icon name="download" size={15} />
+            <span>
+              Export CSV
+              {filteredSubmissions.length > 0
+                ? ` (${filteredSubmissions.length})`
+                : ""}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => loadData(true)}
+            disabled={loading}
+          >
+            <Icon name="refresh" size={15} />
+            <span>{loading ? "Refreshing..." : "Refresh"}</span>
+          </button>
+        </div>
       </header>
 
       {/* Architectural KPI Strip */}

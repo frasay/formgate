@@ -1,9 +1,9 @@
 import React, { useState } from "react";
 import { Icon } from "./BrandAndIcons.jsx";
 
-const WORKER_SUBMIT_URL =
-  import.meta.env.VITE_FORMGATE_ENDPOINT ||
-  "https://formgate-worker.formgate-worker.workers.dev/submit";
+const WORKER_CLIENT_SCRIPT_URL =
+  import.meta.env.VITE_FORMGATE_CLIENT_SCRIPT ||
+  "https://formgate-worker.formgate-worker.workers.dev/formgate.js";
 
 const TURNSTILE_SITE_KEY =
   import.meta.env.VITE_TURNSTILE_SITE_KEY || "0x4AAAAAAGXxYi45DsrmvA7Y";
@@ -145,65 +145,21 @@ export function buildCustomEmbedSnippet(
   </label>`);
   }
 
-  return `<!-- FormGate Form for "${site.name}" -->
-<!-- Add or remove any <input>, <select>, or <textarea> — the script collects them automatically! -->
-<form id="formgate-form">
-  <!-- Hidden honeypot field (catches basic spam bots — keep hidden with CSS) -->
-  <div style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;" aria-hidden="true">
-    <input type="text" name="website" tabindex="-1" autocomplete="off" />
-  </div>
-
+  return `<!-- FormGate Drop-In Form for "${site.name}" -->
+<!-- Style freely with your own CSS! formgate.js auto-injects the honeypot & collects all custom fields. -->
+<form data-formgate="${site.public_key}" data-formgate-success="Thanks! Your submission was received.">
 ${blocks.join("\n\n")}
 
   <!-- Cloudflare Turnstile bot check -->
   <div class="cf-turnstile" data-sitekey="${TURNSTILE_SITE_KEY}" data-theme="${turnstileTheme}"></div>
 
   <button type="submit">Send</button>
-  <p id="formgate-status" role="status" aria-live="polite"></p>
+  <p data-formgate-status role="status" aria-live="polite"></p>
 </form>
 
+<!-- Include these two scripts once per page (works with multiple forms on the same page) -->
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-<script>
-  const form = document.getElementById("formgate-form");
-  const statusEl = document.getElementById("formgate-status");
-
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const formData = new FormData(form);
-    const token = formData.get("cf-turnstile-response") || "";
-
-    if (!token) {
-      statusEl.textContent = "Please complete the bot check first.";
-      return;
-    }
-
-    // Automatically collect all standard & custom fields from your form
-    const payload = { site_key: "${site.public_key}", turnstile_token: token };
-    for (const [key, value] of formData.entries()) {
-      if (key === "cf-turnstile-response") continue;
-      if (key in payload) {
-        payload[key] = Array.isArray(payload[key])
-          ? [...payload[key], value]
-          : [payload[key], value];
-      } else {
-        payload[key] = value;
-      }
-    }
-
-    statusEl.textContent = "Sending...";
-
-    const res = await fetch("${WORKER_SUBMIT_URL}", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await res.json();
-    statusEl.textContent = result.ok ? result.message : (result.error || "Something went wrong.");
-    if (result.ok) form.reset();
-    if (window.turnstile && (result.ok || result.turnstile_reset)) window.turnstile.reset();
-  });
-</script>`;
+<script src="${WORKER_CLIENT_SCRIPT_URL}" defer></script>`;
 }
 
 /**
