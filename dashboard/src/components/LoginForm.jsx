@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import { supabase } from "../supabaseClient.js";
+import { FormGateLogo, Icon } from "./BrandAndIcons.jsx";
 
 /**
- * Email + Password sign-in screen backed by Supabase Auth.
- * Public self-registration is disabled in Supabase so only your admin account can log in.
+ * Refined Studio sign-in view with Light / Dark mode toggle and Spanish Yellow CTA.
  */
-export default function LoginForm() {
+export default function LoginForm({ theme, onToggleTheme }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -34,49 +34,72 @@ export default function LoginForm() {
 
   return (
     <div className="login-page">
-      <div className="login-card">
-        <div className="login-brand">
-          <span className="brand-dot" />
-          <span>FormGate</span>
+      <div className="login-topbar">
+        <FormGateLogo size="md" showTag />
+        <button
+          type="button"
+          className="btn-secondary btn-sm"
+          onClick={onToggleTheme}
+          aria-label="Toggle color theme"
+        >
+          <Icon name={theme === "dark" ? "sun" : "moon"} size={15} />
+          <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
+        </button>
+      </div>
+
+      <div className="login-stage">
+        <div className="login-card">
+          <div className="login-header">
+            <span className="eyebrow">Private Studio</span>
+            <h1>Sign in to FormGate</h1>
+            <p className="muted">
+              Manage contact submissions, website keys, and monthly usage quotas.
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="login-form">
+            <label className="form-label">
+              Email Address
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                required
+                autoComplete="email"
+                disabled={loading}
+              />
+            </label>
+
+            <label className="form-label">
+              Password
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                required
+                autoComplete="current-password"
+                disabled={loading}
+              />
+            </label>
+
+            {error && <div className="alert-error">{error}</div>}
+
+            <button
+              type="submit"
+              className="btn-primary btn-full"
+              disabled={loading}
+            >
+              {loading ? "Signing in..." : "Continue to Studio"}
+            </button>
+          </form>
+
+          <footer className="login-footnote">
+            <Icon name="shield" size={14} />
+            <span>Protected by Supabase Auth &amp; Row Level Security</span>
+          </footer>
         </div>
-        <h1>Admin Sign In</h1>
-        <p className="muted">
-          Sign in with your Supabase admin account to manage form submissions.
-        </p>
-
-        <form onSubmit={handleSubmit} className="login-form">
-          <label className="form-label">
-            Email address
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              required
-              autoComplete="email"
-              disabled={loading}
-            />
-          </label>
-
-          <label className="form-label">
-            Password
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              required
-              autoComplete="current-password"
-              disabled={loading}
-            />
-          </label>
-
-          {error && <div className="alert-error">{error}</div>}
-
-          <button type="submit" className="btn-primary btn-full" disabled={loading}>
-            {loading ? "Signing in..." : "Sign In"}
-          </button>
-        </form>
       </div>
     </div>
   );

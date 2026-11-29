@@ -23,6 +23,30 @@ const FORMGATE_CONFIG = {
 const form = document.getElementById("contact-form");
 const submitBtn = document.getElementById("submit-btn");
 const statusBox = document.getElementById("form-status");
+const themeToggleBtn = document.getElementById("theme-toggle");
+const themeLabel = document.getElementById("theme-label");
+
+function syncThemeButton() {
+  if (!themeLabel) return;
+  const current = document.documentElement.getAttribute("data-theme") || "light";
+  themeLabel.textContent = current === "dark" ? "Light Mode" : "Dark Mode";
+}
+
+if (themeToggleBtn) {
+  syncThemeButton();
+  themeToggleBtn.addEventListener("click", () => {
+    const current =
+      document.documentElement.getAttribute("data-theme") || "light";
+    const next = current === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", next);
+    try {
+      localStorage.setItem("formgate_demo_theme", next);
+    } catch {
+      // Ignore storage errors
+    }
+    syncThemeButton();
+  });
+}
 
 function clearErrors() {
   document.querySelectorAll(".field-error").forEach((el) => {

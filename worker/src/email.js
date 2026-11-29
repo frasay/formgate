@@ -5,6 +5,8 @@
  * malicious HTML, clickable phishing markup, or scripts into your inbox.
  */
 
+import { formatFieldLabel } from "./validation.js";
+
 const RESEND_API_URL = "https://api.resend.com/emails";
 const DEFAULT_FROM_EMAIL = "FormGate <onboarding@resend.dev>";
 
@@ -73,9 +75,41 @@ export async function sendNotificationEmail({
   const safeMessageHtml = escapeHtml(submission.message).replace(/\n/g, "<br>");
   const safeSubmissionId = escapeHtml(submissionId);
 
+  const extraEntries = Object.entries(submission.extra_fields || {});
+
+  const extraFieldsHtml =
+    extraEntries.length > 0
+      ? `
+      <div style="margin-bottom: 16px;">
+        <p style="margin: 0 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b;">Additional Details</p>
+        <table style="width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 8px;">
+          ${extraEntries
+            .map(
+              ([key, value]) => `
+            <tr>
+              <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; background: #f8fafc; color: #475569; width: 38%; vertical-align: top;"><strong>${escapeHtml(
+                formatFieldLabel(key)
+              )}</strong></td>
+              <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #0f172a;">${escapeHtml(
+                value
+              ).replace(/\n/g, "<br>")}</td>
+            </tr>`
+            )
+            .join("")}
+        </table>
+      </div>`
+      : "";
+
+  const messageSectionHtml = submission.message
+    ? `
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 16px;">
+        ${safeMessageHtml}
+      </div>`
+    : "";
+
   const htmlBody = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #1e293b; max-width: 600px; line-height: 1.6;">
-      <h2 style="margin: 0 0 12px; color: #0f172a;">New message from ${safeSiteName}</h2>
+      <h2 style="margin: 0 0 12px; color: #0f172a;">New submission from ${safeSiteName}</h2>
       <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px;">
         <tr>
           <td style="padding: 6px 0; color: #64748b; width: 90px;"><strong>From:</strong></td>
@@ -86,9 +120,8 @@ export async function sendNotificationEmail({
           <td style="padding: 6px 0;">${safeSubject}</td>
         </tr>
       </table>
-      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 16px;">
-        ${safeMessageHtml}
-      </div>
+      ${extraFieldsHtml}
+      ${messageSectionHtml}
       <p style="font-size: 12px; color: #64748b; margin: 0;">
         Hit Reply to respond directly to ${safeName}.<br>
         Submission ID: ${safeSubmissionId}
@@ -96,14 +129,24 @@ export async function sendNotificationEmail({
     </div>
   `.trim();
 
+  const extraFieldsText =
+    extraEntries.length > 0
+      ? [
+          "",
+          "Additional Details:",
+          ...extraEntries.map(
+            ([key, value]) => `- ${formatFieldLabel(key)}: ${value}`
+          ),
+        ]
+      : [];
+
   const textBody = [
-    `New message from ${siteName || "FormGate"}`,
+    `New submission from ${siteName || "FormGate"}`,
     "",
     `From: ${submission.name} <${submission.email}>`,
     `Subject: ${submission.subject}`,
-    "",
-    "Message:",
-    submission.message,
+    ...extraFieldsText,
+    ...(submission.message ? ["", "Message:", submission.message] : []),
     "",
     `Submission ID: ${submissionId}`,
   ].join("\n");

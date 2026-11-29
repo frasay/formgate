@@ -330,6 +330,7 @@ export default {
           sender_email: submission.email,
           subject: submission.subject,
           message: submission.message,
+          extra_fields: submission.extra_fields || {},
           status: "new",
           ip_hash: ipHash,
           origin: origin || null,

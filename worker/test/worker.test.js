@@ -648,3 +648,126 @@ test("POST /submit rejects with 429 when monthly limit is already reached (no du
     }
   );
 });
+
+test("POST /submit captures custom extra_fields, saves to Supabase, and escapes them in email", async () => {
+  let insertedRecord = null;
+  let sentEmail = null;
+
+  await withMockedFetch(
+    createDefaultMockFetch({
+      onInsert: (record) => {
+        insertedRecord = record;
+      },
+      onEmail: (email) => {
+        sentEmail = email;
+      },
+    }),
+    async () => {
+      const res = await worker.fetch(
+        makeRequest("/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:3000",
+          },
+          body: JSON.stringify({
+            site_key: "demo-site",
+            name: "Guy Fraser",
+            email: "guy@example.com",
+            subject: "Quote Request",
+            message: "Looking for a redesign.",
+            phone: "+64 21 555 0199",
+            company: "Studio <North>",
+            services: ["Web Design", "SEO"],
+            turnstile_token: "valid-token",
+          }),
+        }),
+        TEST_ENV
+      );
+      assert.equal(res.status, 200);
+      assert.deepEqual(insertedRecord.extra_fields, {
+        phone: "+64 21 555 0199",
+        company: "Studio <North>",
+        services: "Web Design, SEO",
+      });
+      assert.ok(sentEmail.html.includes("Additional Details"));
+      assert.ok(sentEmail.html.includes("Studio &lt;North&gt;"));
+      assert.ok(sentEmail.html.includes("Web Design, SEO"));
+      assert.ok(sentEmail.text.includes("- Phone: +64 21 555 0199"));
+    }
+  );
+});
+
+test("POST /submit accepts custom-fields-only forms without a message box", async () => {
+  let insertedRecord = null;
+
+  await withMockedFetch(
+    createDefaultMockFetch({
+      onInsert: (record) => {
+        insertedRecord = record;
+      },
+    }),
+    async () => {
+      const res = await worker.fetch(
+        makeRequest("/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost:3000",
+          },
+          body: JSON.stringify({
+            site_key: "demo-site",
+            email: "guest@example.com",
+            first_name: "Alex",
+            last_name: "Taylor",
+            preferred_date: "2026-12-15",
+            guests: 3,
+            turnstile_token: "valid-token",
+          }),
+        }),
+        TEST_ENV
+      );
+      assert.equal(res.status, 200);
+      assert.equal(insertedRecord.sender_name, "Alex Taylor");
+      assert.equal(insertedRecord.message, "");
+      assert.deepEqual(insertedRecord.extra_fields, {
+        first_name: "Alex",
+        last_name: "Taylor",
+        preferred_date: "2026-12-15",
+        guests: "3",
+      });
+    }
+  );
+});
+
+test("POST /submit rejects submissions with more than 20 custom fields", async () => {
+  const tooManyFields = {};
+  for (let i = 1; i <= 21; i += 1) {
+    tooManyFields[`field_${i}`] = `value_${i}`;
+  }
+
+  await withMockedFetch(createDefaultMockFetch(), async () => {
+    const res = await worker.fetch(
+      makeRequest("/submit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({
+          site_key: "demo-site",
+          name: "Guy Fraser",
+          email: "guy@example.com",
+          message: "Testing max custom field limit.",
+          ...tooManyFields,
+          turnstile_token: "valid-token",
+        }),
+      }),
+      TEST_ENV
+    );
+    assert.equal(res.status, 400);
+    const data = await res.json();
+    assert.equal(data.ok, false);
+    assert.ok(data.fields.extra_fields);
+  });
+});

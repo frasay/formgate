@@ -1,8 +1,8 @@
 /**
- * Input validation & honeypot spam checks for FormGate.
+ * Input validation, custom field sanitization, & honeypot spam checks for FormGate.
  *
- * Never trust data coming from the internet — always check that fields exist,
- * have sensible lengths, and match expected formats before storing or emailing them.
+ * Supports both classic contact forms (name, email, subject, message) AND
+ * custom forms with additional fields (phone, company, budget, dates, checkboxes, etc.).
  */
 
 export const LIMITS = {
@@ -13,6 +13,9 @@ export const LIMITS = {
   SUBJECT_MAX: 150,
   MESSAGE_MIN: 5,
   MESSAGE_MAX: 5000,
+  MAX_EXTRA_FIELDS: 20,
+  EXTRA_KEY_MAX: 64,
+  EXTRA_VALUE_MAX: 1000,
 };
 
 // Practical email check: something@something.tld with no spaces
@@ -21,9 +24,27 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 // Public site keys only allow letters, numbers, hyphens, and underscores
 const SITE_KEY_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
+// Safe custom field key names (letters, numbers, spaces, hyphens, underscores)
+const EXTRA_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/;
+
+// Reserved keys handled separately by FormGate (not stored in extra_fields)
+const RESERVED_KEYS = new Set([
+  "site_key",
+  "name",
+  "email",
+  "subject",
+  "message",
+  "website",
+  "turnstile_token",
+  "cf-turnstile-response",
+  "extra_fields",
+]);
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 /**
  * Removes line breaks from single-line fields (like name, email, and subject)
- * to prevent "email header injection" attacks when we later send emails.
+ * to prevent "email header injection" attacks when sending emails.
  */
 export function cleanSingleLine(value) {
   if (typeof value !== "string") {
@@ -43,10 +64,18 @@ export function cleanMultiLine(value) {
 }
 
 /**
+ * Converts a field key like "project_budget" or "preferredDate" into "Project Budget".
+ */
+export function formatFieldLabel(key) {
+  return String(key || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+/**
  * Checks whether the hidden honeypot field ("website") was filled out.
- *
- * Real visitors never see this field because CSS hides it off-screen,
- * whereas simple spam bots blindly fill every input field on a page.
  */
 export function isHoneypotTriggered(payload) {
   if (!payload || typeof payload !== "object") {
@@ -57,10 +86,97 @@ export function isHoneypotTriggered(payload) {
 }
 
 /**
- * Validates and cleans all fields of a contact form submission.
+ * Normalizes a custom field value (string, number, boolean, or string array).
+ */
+function normalizeExtraValue(rawValue) {
+  if (rawValue === null || rawValue === undefined) {
+    return "";
+  }
+  if (typeof rawValue === "boolean") {
+    return rawValue ? "Yes" : "No";
+  }
+  if (typeof rawValue === "number") {
+    return Number.isFinite(rawValue) ? String(rawValue) : "";
+  }
+  if (Array.isArray(rawValue)) {
+    return rawValue
+      .map((item) => cleanSingleLine(String(item ?? "")))
+      .filter(Boolean)
+      .join(", ");
+  }
+  if (typeof rawValue === "string") {
+    return cleanMultiLine(rawValue);
+  }
+  return "";
+}
+
+/**
+ * Extracts and validates any custom fields sent either inside `payload.extra_fields`
+ * or as extra top-level keys on `payload`.
+ */
+function extractExtraFields(payload, errors) {
+  const rawEntries = [];
+
+  if (
+    payload.extra_fields &&
+    typeof payload.extra_fields === "object" &&
+    !Array.isArray(payload.extra_fields)
+  ) {
+    for (const [k, v] of Object.entries(payload.extra_fields)) {
+      rawEntries.push([k, v]);
+    }
+  }
+
+  for (const [k, v] of Object.entries(payload)) {
+    if (!RESERVED_KEYS.has(k)) {
+      rawEntries.push([k, v]);
+    }
+  }
+
+  const cleaned = Object.create(null);
+  let fieldCount = 0;
+
+  for (const [rawKey, rawValue] of rawEntries) {
+    const key = cleanSingleLine(rawKey);
+    if (!key || FORBIDDEN_KEYS.has(key)) {
+      continue;
+    }
+
+    if (key.length > LIMITS.EXTRA_KEY_MAX || !EXTRA_KEY_PATTERN.test(key)) {
+      errors[key] = `Invalid custom field name "${key}".`;
+      continue;
+    }
+
+    const value = normalizeExtraValue(rawValue);
+    if (!value) {
+      // Skip blank optional custom fields cleanly
+      continue;
+    }
+
+    if (value.length > LIMITS.EXTRA_VALUE_MAX) {
+      errors[key] = `${formatFieldLabel(key)} must be ${LIMITS.EXTRA_VALUE_MAX} characters or fewer.`;
+      continue;
+    }
+
+    if (!(key in cleaned)) {
+      fieldCount += 1;
+      if (fieldCount > LIMITS.MAX_EXTRA_FIELDS) {
+        errors.extra_fields = `You can submit at most ${LIMITS.MAX_EXTRA_FIELDS} custom fields per form.`;
+        break;
+      }
+    }
+
+    cleaned[key] = value;
+  }
+
+  return { ...cleaned };
+}
+
+/**
+ * Validates and cleans all fields of a form submission.
  *
  * Returns either:
- *   { valid: true,  data: { site_key, name, email, subject, message } }
+ *   { valid: true,  data: { site_key, name, email, subject, message, extra_fields } }
  * or:
  *   { valid: false, errors: { fieldName: "Friendly error message" } }
  */
@@ -74,23 +190,42 @@ export function validateSubmission(payload) {
 
   const errors = {};
 
-  // 1. Public Site Key (identifies which of your websites sent the form)
+  // 1. Public Site Key
   const rawSiteKey = cleanSingleLine(payload.site_key || "demo-site");
   if (rawSiteKey.length > LIMITS.SITE_KEY_MAX || !SITE_KEY_PATTERN.test(rawSiteKey)) {
     errors.site_key = "Invalid site_key format.";
   }
 
-  // 2. Sender Name (required)
-  const name = cleanSingleLine(payload.name);
-  if (!name) {
-    errors.name = "Please enter your name.";
-  } else if (name.length < LIMITS.NAME_MIN) {
-    errors.name = `Name must be at least ${LIMITS.NAME_MIN} characters.`;
-  } else if (name.length > LIMITS.NAME_MAX) {
-    errors.name = `Name must be ${LIMITS.NAME_MAX} characters or fewer.`;
+  // 2. Collect & validate custom fields first so we know if this is a custom-fields form
+  const extraFields = extractExtraFields(payload, errors);
+  const hasExtraFields = Object.keys(extraFields).length > 0;
+
+  // 3. Sender Name
+  // Required on standard forms; optional ONLY if omitted on a custom-fields form
+  // (e.g. a form that collects first_name / last_name or company instead).
+  const hasNameKey = Object.prototype.hasOwnProperty.call(payload, "name");
+  let name = cleanSingleLine(payload.name);
+
+  if (hasNameKey || !hasExtraFields) {
+    if (!name) {
+      errors.name = "Please enter your name.";
+    } else if (name.length < LIMITS.NAME_MIN) {
+      errors.name = `Name must be at least ${LIMITS.NAME_MIN} characters.`;
+    } else if (name.length > LIMITS.NAME_MAX) {
+      errors.name = `Name must be ${LIMITS.NAME_MAX} characters or fewer.`;
+    }
+  } else {
+    // Derive a friendly display name from common custom fields if available
+    const first = extraFields.first_name || extraFields.firstName || "";
+    const last = extraFields.last_name || extraFields.lastName || "";
+    const combined = cleanSingleLine(`${first} ${last}`);
+    name = (combined || extraFields.full_name || extraFields.company || "Website Visitor").slice(
+      0,
+      LIMITS.NAME_MAX
+    );
   }
 
-  // 3. Sender Email (required)
+  // 4. Sender Email (always required so you can reply to the sender)
   const email = cleanSingleLine(payload.email).toLowerCase();
   if (!email) {
     errors.email = "Please enter your email address.";
@@ -98,20 +233,26 @@ export function validateSubmission(payload) {
     errors.email = "Please enter a valid email address.";
   }
 
-  // 4. Subject (optional)
+  // 5. Subject (optional)
   const subject = cleanSingleLine(payload.subject);
   if (subject.length > LIMITS.SUBJECT_MAX) {
     errors.subject = `Subject must be ${LIMITS.SUBJECT_MAX} characters or fewer.`;
   }
 
-  // 5. Message (required)
+  // 6. Message
+  // Required on standard contact forms; optional if omitted on a custom-fields form
+  // (for example, an RSVP, booking, or quote form that only uses structured fields).
+  const hasMessageKey = Object.prototype.hasOwnProperty.call(payload, "message");
   const message = cleanMultiLine(payload.message);
-  if (!message) {
-    errors.message = "Please enter a message.";
-  } else if (message.length < LIMITS.MESSAGE_MIN) {
-    errors.message = `Message must be at least ${LIMITS.MESSAGE_MIN} characters.`;
-  } else if (message.length > LIMITS.MESSAGE_MAX) {
-    errors.message = `Message must be ${LIMITS.MESSAGE_MAX} characters or fewer.`;
+
+  if (hasMessageKey || !hasExtraFields) {
+    if (!message) {
+      errors.message = "Please enter a message.";
+    } else if (message.length < LIMITS.MESSAGE_MIN) {
+      errors.message = `Message must be at least ${LIMITS.MESSAGE_MIN} characters.`;
+    } else if (message.length > LIMITS.MESSAGE_MAX) {
+      errors.message = `Message must be ${LIMITS.MESSAGE_MAX} characters or fewer.`;
+    }
   }
 
   if (Object.keys(errors).length > 0) {
@@ -124,8 +265,9 @@ export function validateSubmission(payload) {
       site_key: rawSiteKey,
       name,
       email,
-      subject: subject || "New contact form submission",
+      subject: subject || "New form submission",
       message,
+      extra_fields: extraFields,
     },
   };
 }

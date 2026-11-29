@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabaseClient.js";
+import { Icon } from "./BrandAndIcons.jsx";
 import SubmissionDetail from "./SubmissionDetail.jsx";
 
 const STATUS_TABS = [
@@ -19,11 +20,10 @@ function formatShortDate(isoString) {
 }
 
 /**
- * Main Submissions Inbox view:
- * - Loads your websites & contact submissions from Supabase (protected by RLS).
- * - Provides search, site filter, status filter, status updates, and deletion.
+ * Refined Studio Submissions Inbox with live KPI strip, skeleton loading,
+ * status/site filters, search, and master-detail reading pane.
  */
-export default function SubmissionsInbox() {
+export default function SubmissionsInbox({ onUnreadCountChange, onNotify }) {
   const [sites, setSites] = useState([]);
   const [submissions, setSubmissions] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -36,7 +36,7 @@ export default function SubmissionsInbox() {
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadData() {
+  async function loadData(showToast = false) {
     setLoading(true);
     setError("");
 
@@ -49,7 +49,7 @@ export default function SubmissionsInbox() {
         supabase
           .from("submissions")
           .select(
-            "id, site_id, sender_name, sender_email, subject, message, status, ip_hash, origin, email_sent, created_at"
+            "id, site_id, sender_name, sender_email, subject, message, extra_fields, status, ip_hash, origin, email_sent, created_at"
           )
           .order("created_at", { ascending: false })
           .limit(200),
@@ -64,7 +64,6 @@ export default function SubmissionsInbox() {
       setSites(loadedSites);
       setSubmissions(loadedSubmissions);
 
-      // Select the newest submission by default if nothing is selected yet
       if (loadedSubmissions.length > 0) {
         setSelectedId((prev) =>
           loadedSubmissions.some((s) => s.id === prev)
@@ -74,12 +73,13 @@ export default function SubmissionsInbox() {
       } else {
         setSelectedId(null);
       }
+
+      if (showToast && onNotify) {
+        onNotify("Inbox refreshed");
+      }
     } catch (err) {
       console.error("[FormGate Dashboard] Failed to load data:", err);
-      setError(
-        err.message ||
-          "Could not load submissions. Make sure you ran supabase/stage2a_admin_rls.sql in Supabase."
-      );
+      setError(err.message || "Could not load submissions.");
     } finally {
       setLoading(false);
     }
@@ -116,6 +116,12 @@ export default function SubmissionsInbox() {
     };
   }, [submissions, sites]);
 
+  useEffect(() => {
+    if (onUnreadCountChange) {
+      onUnreadCountChange(counts.unread);
+    }
+  }, [counts.unread, onUnreadCountChange]);
+
   const filteredSubmissions = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
@@ -127,11 +133,15 @@ export default function SubmissionsInbox() {
         return false;
       }
       if (query) {
+        const extraValues = Object.entries(sub.extra_fields || {})
+          .map(([k, v]) => `${k} ${v}`)
+          .join(" ");
         const haystack = [
           sub.sender_name,
           sub.sender_email,
           sub.subject,
           sub.message,
+          extraValues,
         ]
           .join(" ")
           .toLowerCase();
@@ -168,6 +178,16 @@ export default function SubmissionsInbox() {
           item.id === submissionId ? { ...item, status: nextStatus } : item
         )
       );
+
+      if (onNotify) {
+        const labels = {
+          read: "Marked as read",
+          new: "Marked as unread",
+          archived: "Moved to archive",
+          spam: "Marked as spam",
+        };
+        onNotify(labels[nextStatus] || "Status updated");
+      }
     } catch (err) {
       console.error("[FormGate Dashboard] Status update failed:", err);
       setError(err.message || "Could not update submission status.");
@@ -194,6 +214,7 @@ export default function SubmissionsInbox() {
       if (deleteError) throw deleteError;
 
       setSubmissions((prev) => prev.filter((item) => item.id !== submissionId));
+      if (onNotify) onNotify("Submission deleted");
     } catch (err) {
       console.error("[FormGate Dashboard] Delete failed:", err);
       setError(err.message || "Could not delete submission.");
@@ -204,33 +225,52 @@ export default function SubmissionsInbox() {
 
   return (
     <div className="inbox-wrapper">
-      {/* Top summary stat cards */}
+      <header className="page-header">
+        <div>
+          <span className="eyebrow">Inbox</span>
+          <h1>Submissions</h1>
+          <p className="page-subtitle">
+            Review verified messages delivered across all connected websites.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={() => loadData(true)}
+          disabled={loading}
+        >
+          <Icon name="refresh" size={15} />
+          <span>{loading ? "Refreshing..." : "Refresh"}</span>
+        </button>
+      </header>
+
+      {/* Architectural KPI Strip */}
       <section className="stats-grid" aria-label="Summary metrics">
         <div className="stat-card">
-          <span className="stat-label">Total Submissions</span>
-          <strong className="stat-value">{counts.total}</strong>
+          <span className="stat-label">Total Received</span>
+          <strong className="stat-value tabular">{counts.total}</strong>
         </div>
         <div className="stat-card">
           <span className="stat-label">This Month</span>
-          <strong className="stat-value">{counts.thisMonth}</strong>
+          <strong className="stat-value tabular">{counts.thisMonth}</strong>
         </div>
-        <div className="stat-card">
-          <span className="stat-label">Unread (New)</span>
-          <strong className="stat-value stat-accent">{counts.unread}</strong>
+        <div className="stat-card stat-card-highlight">
+          <span className="stat-label">Unread</span>
+          <strong className="stat-value tabular">{counts.unread}</strong>
         </div>
         <div className="stat-card">
           <span className="stat-label">Marked Spam</span>
-          <strong className="stat-value">{counts.spam}</strong>
+          <strong className="stat-value tabular">{counts.spam}</strong>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Connected Websites</span>
-          <strong className="stat-value">{counts.sites}</strong>
+          <span className="stat-label">Websites</span>
+          <strong className="stat-value tabular">{counts.sites}</strong>
         </div>
       </section>
 
       {error && <div className="alert-error">{error}</div>}
 
-      {/* Filter & search toolbar */}
+      {/* Filter & Search Bar */}
       <section className="toolbar">
         <div className="status-tabs" role="tablist">
           {STATUS_TABS.map((tab) => (
@@ -262,44 +302,50 @@ export default function SubmissionsInbox() {
             ))}
           </select>
 
-          <input
-            type="search"
-            aria-label="Search submissions"
-            placeholder="Search name, email, message..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="search-input"
-          />
-
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={loadData}
-            disabled={loading}
-          >
-            {loading ? "Loading..." : "Refresh"}
-          </button>
+          <div className="search-field">
+            <Icon name="search" size={15} className="search-icon" />
+            <input
+              type="search"
+              aria-label="Search submissions"
+              placeholder="Search messages..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="search-input"
+            />
+          </div>
         </div>
       </section>
 
-      {/* Split master-detail inbox */}
+      {/* Split Master-Detail Inbox */}
       <section className="inbox-layout">
         <div className="submission-list">
           {loading ? (
-            <div className="list-empty">Loading submissions...</div>
+            <div className="skeleton-list" aria-label="Loading submissions">
+              {[1, 2, 3, 4].map((n) => (
+                <div key={n} className="skeleton-row">
+                  <div className="skeleton-line w-40" />
+                  <div className="skeleton-line w-75" />
+                  <div className="skeleton-line w-90" />
+                </div>
+              ))}
+            </div>
           ) : filteredSubmissions.length === 0 ? (
             <div className="list-empty">
-              <p>No submissions match your current filters.</p>
-              {submissions.length === 0 && (
-                <p className="muted">
-                  If you expected to see existing messages, make sure you ran{" "}
-                  <code>supabase/stage2a_admin_rls.sql</code> in Supabase.
-                </p>
-              )}
+              <p>No submissions match your filters.</p>
+              <p className="muted">
+                Try switching status tabs or clearing your search query.
+              </p>
             </div>
           ) : (
             filteredSubmissions.map((sub) => {
               const isSelected = selectedSubmission?.id === sub.id;
+              const extraEntries = Object.entries(sub.extra_fields || {});
+              const previewText =
+                sub.message ||
+                extraEntries
+                  .slice(0, 2)
+                  .map(([k, v]) => `${k.replace(/[_-]+/g, " ")}: ${v}`)
+                  .join(" · ");
               return (
                 <button
                   key={sub.id}
@@ -310,15 +356,20 @@ export default function SubmissionsInbox() {
                   onClick={() => setSelectedId(sub.id)}
                 >
                   <div className="row-top">
-                    <span className="row-sender">{sub.sender_name}</span>
-                    <span className="row-date">
+                    <span className="row-sender">
+                      {sub.status === "new" && <span className="unread-dot" />}
+                      {sub.sender_name}
+                    </span>
+                    <span className="row-date tabular">
                       {formatShortDate(sub.created_at)}
                     </span>
                   </div>
                   <div className="row-subject">
                     {sub.subject || "No subject"}
                   </div>
-                  <div className="row-preview">{sub.message}</div>
+                  {previewText && (
+                    <div className="row-preview">{previewText}</div>
+                  )}
                   <div className="row-tags">
                     <span className={`pill pill-${sub.status}`}>
                       {sub.status}
@@ -326,6 +377,11 @@ export default function SubmissionsInbox() {
                     <span className="pill pill-site">
                       {siteNameById[sub.site_id] || "Website"}
                     </span>
+                    {extraEntries.length > 0 && (
+                      <span className="pill pill-extra">
+                        +{extraEntries.length} custom
+                      </span>
+                    )}
                   </div>
                 </button>
               );

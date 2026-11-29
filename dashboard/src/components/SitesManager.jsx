@@ -1,13 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { supabase } from "../supabaseClient.js";
+import { Icon } from "./BrandAndIcons.jsx";
 import EmbedCodeModal from "./EmbedCodeModal.jsx";
 
 const PUBLIC_KEY_PATTERN = /^[a-zA-Z0-9_-]{3,100}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-/**
- * Generates a readable, collision-resistant public key like "fg_my_site_4f8a2c".
- */
 function generatePublicKey(siteName = "") {
   const slug = siteName
     .toLowerCase()
@@ -24,9 +22,6 @@ function generatePublicKey(siteName = "") {
   return slug ? `fg_${slug}_${suffix}` : `fg_site_${suffix}`;
 }
 
-/**
- * Cleans multi-line allowed origins input into valid origin URLs (no trailing slash).
- */
 function parseOriginsInput(text) {
   const lines = text
     .split(/[\n,]+/)
@@ -57,9 +52,6 @@ function parseOriginsInput(text) {
   return { origins: normalized };
 }
 
-/**
- * Cleans and validates optional comma-separated notification emails.
- */
 function parseNotificationEmails(text) {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -90,19 +82,18 @@ const EMPTY_FORM = {
 };
 
 /**
- * Websites & Public Key Management view:
- * - List all websites owned by the logged-in admin.
- * - Create new websites with auto-generated public keys.
- * - Edit allowed origins, notification email(s), monthly limits, and active status.
- * - Copy ready-to-use HTML/JS embed snippets.
+ * Websites & Public Key Management view with live monthly usage progress bars.
  */
-export default function SitesManager({ userId }) {
+export default function SitesManager({
+  userId,
+  openCreateSignal = 0,
+  onNotify,
+}) {
   const [sites, setSites] = useState([]);
   const [usageBySiteId, setUsageBySiteId] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [successMsg, setSuccessMsg] = useState("");
   const [copiedKeyId, setCopiedKeyId] = useState(null);
 
   const [showForm, setShowForm] = useState(false);
@@ -132,7 +123,6 @@ export default function SitesManager({ userId }) {
       if (sitesRes.error) throw sitesRes.error;
       setSites(sitesRes.data || []);
 
-      // If Stage 2C SQL hasn't been run yet, fail gracefully with 0 counts
       if (!usageRes.error && Array.isArray(usageRes.data)) {
         const map = {};
         for (const row of usageRes.data) {
@@ -154,10 +144,15 @@ export default function SitesManager({ userId }) {
     loadSites();
   }, []);
 
+  useEffect(() => {
+    if (openCreateSignal > 0) {
+      openCreateForm();
+    }
+  }, [openCreateSignal]);
+
   function openCreateForm() {
     setEditingSite(null);
     setError("");
-    setSuccessMsg("");
     setFormState({
       ...EMPTY_FORM,
       public_key: generatePublicKey(""),
@@ -168,7 +163,6 @@ export default function SitesManager({ userId }) {
   function openEditForm(site) {
     setEditingSite(site);
     setError("");
-    setSuccessMsg("");
     setFormState({
       name: site.name || "",
       public_key: site.public_key || "",
@@ -188,7 +182,6 @@ export default function SitesManager({ userId }) {
   async function handleSaveSite(event) {
     event.preventDefault();
     setError("");
-    setSuccessMsg("");
 
     const name = formState.name.trim();
     const publicKey = formState.public_key.trim();
@@ -241,7 +234,7 @@ export default function SitesManager({ userId }) {
           .eq("id", editingSite.id);
 
         if (updateError) throw updateError;
-        setSuccessMsg(`Updated "${name}".`);
+        if (onNotify) onNotify(`Updated "${name}"`);
       } else {
         const { error: insertError } = await supabase.from("sites").insert({
           ...payload,
@@ -249,7 +242,7 @@ export default function SitesManager({ userId }) {
         });
 
         if (insertError) throw insertError;
-        setSuccessMsg(`Created "${name}"! Click "Embed Code" to copy its HTML snippet.`);
+        if (onNotify) onNotify(`Created "${name}"`);
       }
 
       closeForm();
@@ -270,7 +263,6 @@ export default function SitesManager({ userId }) {
 
   async function handleToggleActive(site) {
     setError("");
-    setSuccessMsg("");
     try {
       const nextActive = !site.is_active;
       const { error: updateError } = await supabase
@@ -285,11 +277,11 @@ export default function SitesManager({ userId }) {
           item.id === site.id ? { ...item, is_active: nextActive } : item
         )
       );
-      setSuccessMsg(
-        nextActive
-          ? `"${site.name}" is now active and accepting submissions.`
-          : `"${site.name}" is paused and will reject new submissions.`
-      );
+      if (onNotify) {
+        onNotify(
+          nextActive ? `"${site.name}" activated` : `"${site.name}" paused`
+        );
+      }
     } catch (err) {
       setError(err.message || "Could not update website status.");
     }
@@ -302,7 +294,6 @@ export default function SitesManager({ userId }) {
     if (!confirmed) return;
 
     setError("");
-    setSuccessMsg("");
     try {
       const { error: deleteError } = await supabase
         .from("sites")
@@ -312,7 +303,7 @@ export default function SitesManager({ userId }) {
       if (deleteError) throw deleteError;
 
       setSites((prev) => prev.filter((item) => item.id !== site.id));
-      setSuccessMsg(`Deleted "${site.name}".`);
+      if (onNotify) onNotify(`Deleted "${site.name}"`);
     } catch (err) {
       setError(err.message || "Could not delete website.");
     }
@@ -321,34 +312,48 @@ export default function SitesManager({ userId }) {
   async function handleCopyKey(site) {
     await navigator.clipboard.writeText(site.public_key);
     setCopiedKeyId(site.id);
+    if (onNotify) onNotify(`Copied key "${site.public_key}"`);
     setTimeout(() => setCopiedKeyId(null), 1800);
   }
 
   return (
     <div className="sites-wrapper">
-      <header className="section-header">
+      <header className="page-header">
         <div>
-          <h1>Your Websites</h1>
-          <p className="muted">
-            Register each static website here to give it its own public key,
-            allowed origins, and monthly limit.
+          <span className="eyebrow">Endpoints</span>
+          <h1>Websites</h1>
+          <p className="page-subtitle">
+            Register static websites, manage public keys, origins, and monthly
+            submission quotas.
           </p>
         </div>
         <button type="button" className="btn-primary" onClick={openCreateForm}>
-          + Add Website
+          <Icon name="plus" size={16} />
+          <span>Add Website</span>
         </button>
       </header>
 
       {error && <div className="alert-error">{error}</div>}
-      {successMsg && <div className="alert-success">{successMsg}</div>}
 
       {/* Add / Edit Website Form Card */}
       {showForm && (
         <section className="site-form-card">
           <div className="site-form-header">
-            <h2>{editingSite ? `Edit "${editingSite.name}"` : "Add New Website"}</h2>
-            <button type="button" className="btn-secondary" onClick={closeForm}>
-              Cancel
+            <div>
+              <span className="eyebrow">
+                {editingSite ? "Edit Website" : "New Website"}
+              </span>
+              <h2>
+                {editingSite ? editingSite.name : "Register a Static Website"}
+              </h2>
+            </div>
+            <button
+              type="button"
+              className="btn-icon-only"
+              aria-label="Close form"
+              onClick={closeForm}
+            >
+              <Icon name="x" size={18} />
             </button>
           </div>
 
@@ -361,7 +366,7 @@ export default function SitesManager({ userId }) {
                 onChange={(e) =>
                   setFormState((prev) => ({ ...prev, name: e.target.value }))
                 }
-                placeholder="e.g., My Portfolio Website"
+                placeholder="e.g., Portfolio Website"
                 required
               />
             </label>
@@ -391,11 +396,12 @@ export default function SitesManager({ userId }) {
                     }))
                   }
                 >
-                  Generate Key
+                  <Icon name="sparkles" size={14} />
+                  <span>Generate</span>
                 </button>
               </div>
               <small className="field-hint">
-                Safe to place in HTML (acts like a public mailbox ID, not a secret).
+                Safe to place in HTML — identifies which website sent the form.
               </small>
             </div>
 
@@ -414,7 +420,7 @@ export default function SitesManager({ userId }) {
                 required
               />
               <small className="field-hint">
-                Use only the scheme + domain (no path or trailing slash), e.g.{" "}
+                Scheme + domain only (no path or trailing slash), e.g.{" "}
                 <code>https://frasay.github.io</code>.
               </small>
             </label>
@@ -430,11 +436,11 @@ export default function SitesManager({ userId }) {
                     notification_email: e.target.value,
                   }))
                 }
-                placeholder="Leave blank to use your default Gmail"
+                placeholder="Leave blank to use default Gmail"
               />
               <small className="field-hint">
-                Separate multiple emails with commas. (Extra addresses require a
-                verified custom domain in Resend.)
+                Separate multiple addresses with commas. Extra emails require a
+                verified custom domain in Resend.
               </small>
             </label>
 
@@ -454,8 +460,7 @@ export default function SitesManager({ userId }) {
                 required
               />
               <small className="field-hint">
-                FormGate sends warning emails at 80% and 100%, and pauses new
-                submissions at 100% until next month.
+                Sends automated warnings at 80% and 100%, and pauses at 100%.
               </small>
             </label>
 
@@ -496,137 +501,158 @@ export default function SitesManager({ userId }) {
 
       {/* Registered Websites Grid */}
       {loading ? (
-        <div className="detail-empty">Loading websites...</div>
+        <section className="sites-grid">
+          {[1, 2].map((n) => (
+            <div key={n} className="site-card">
+              <div className="skeleton-line w-40" />
+              <div className="skeleton-line w-75" />
+              <div className="skeleton-line w-90" />
+            </div>
+          ))}
+        </section>
       ) : sites.length === 0 ? (
         <div className="detail-empty">
-          <h3>No websites yet</h3>
+          <div className="empty-icon-circle">
+            <Icon name="globe" size={22} />
+          </div>
+          <h3>No websites registered yet</h3>
           <p className="muted">
-            Click <strong>+ Add Website</strong> above to register your first
-            static website.
+            Click <strong>Add Website</strong> above to generate your first
+            public site key and embed snippet.
           </p>
         </div>
       ) : (
         <section className="sites-grid">
-          {sites.map((site) => (
-            <article key={site.id} className="site-card">
-              <header className="site-card-header">
-                <div>
-                  <h3>{site.name}</h3>
-                  <div className="site-key-row">
-                    <code>{site.public_key}</code>
-                    <button
-                      type="button"
-                      className="btn-link"
-                      onClick={() => handleCopyKey(site)}
-                    >
-                      {copiedKeyId === site.id ? "Copied!" : "Copy"}
-                    </button>
-                  </div>
-                </div>
-                <span
-                  className={`pill ${
-                    site.is_active ? "pill-email-ok" : "pill-archived"
-                  }`}
-                >
-                  {site.is_active ? "Active" : "Paused"}
-                </span>
-              </header>
+          {sites.map((site) => {
+            const usage = usageBySiteId[site.id];
+            const used = usage?.submission_count || 0;
+            const limit = site.monthly_limit || 500;
+            const pct = Math.min(100, Math.round((used / limit) * 100));
+            const barClass =
+              used >= limit
+                ? "usage-full"
+                : used / limit >= 0.8
+                ? "usage-warn"
+                : "usage-ok";
 
-              <div className="site-meta-list">
-                <div>
-                  <span className="meta-label">Allowed Origins:</span>
-                  <div className="origins-list">
-                    {(site.allowed_origins || []).map((origin) => (
-                      <code key={origin}>{origin}</code>
-                    ))}
+            return (
+              <article key={site.id} className="site-card">
+                <header className="site-card-header">
+                  <div>
+                    <h3>{site.name}</h3>
+                    <div className="site-key-row">
+                      <code>{site.public_key}</code>
+                      <button
+                        type="button"
+                        className="btn-link"
+                        onClick={() => handleCopyKey(site)}
+                      >
+                        <Icon
+                          name={copiedKeyId === site.id ? "check" : "copy"}
+                          size={12}
+                        />
+                        <span>{copiedKeyId === site.id ? "Copied" : "Copy"}</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-
-                <div>
-                  <span className="meta-label">Notification Email(s):</span>{" "}
-                  <span>
-                    {site.notification_email || "Default (Worker NOTIFICATION_EMAIL)"}
+                  <span
+                    className={`pill ${
+                      site.is_active ? "pill-email-ok" : "pill-archived"
+                    }`}
+                  >
+                    {site.is_active ? "Active" : "Paused"}
                   </span>
-                </div>
+                </header>
 
-                <div>
-                  <span className="meta-label">Monthly Usage ({currentMonthKey}):</span>
-                  {(() => {
-                    const usage = usageBySiteId[site.id];
-                    const used = usage?.submission_count || 0;
-                    const limit = site.monthly_limit || 500;
-                    const pct = Math.min(100, Math.round((used / limit) * 100));
-                    const barClass =
-                      used >= limit
-                        ? "usage-full"
-                        : used / limit >= 0.8
-                        ? "usage-warn"
-                        : "usage-ok";
-                    return (
-                      <div className="usage-block">
-                        <div className="usage-numbers">
-                          <span>
-                            <strong>{used}</strong> / {limit} submissions ({pct}%)
-                          </span>
-                          <div className="usage-badges">
-                            {usage?.warned_100_at && (
-                              <span className="pill pill-spam">100% alert sent</span>
-                            )}
-                            {!usage?.warned_100_at && usage?.warned_80_at && (
-                              <span className="pill pill-email-pending">
-                                80% warning sent
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="usage-bar-track">
-                          <div
-                            className={`usage-bar-fill ${barClass}`}
-                            style={{ width: `${pct}%` }}
-                          />
+                <div className="site-meta-list">
+                  <div>
+                    <span className="meta-label">Allowed Origins</span>
+                    <div className="origins-list">
+                      {(site.allowed_origins || []).map((origin) => (
+                        <code key={origin}>{origin}</code>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="meta-label">Notification Email</span>
+                    <div className="site-meta-value">
+                      {site.notification_email || "Default Worker Email"}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="meta-label">
+                      Monthly Quota ({currentMonthKey})
+                    </span>
+                    <div className="usage-block">
+                      <div className="usage-numbers">
+                        <span className="tabular">
+                          <strong>{used}</strong> / {limit} ({pct}%)
+                        </span>
+                        <div className="usage-badges">
+                          {usage?.warned_100_at && (
+                            <span className="pill pill-spam">100% alert</span>
+                          )}
+                          {!usage?.warned_100_at && usage?.warned_80_at && (
+                            <span className="pill pill-email-pending">
+                              80% warning
+                            </span>
+                          )}
                         </div>
                       </div>
-                    );
-                  })()}
+                      <div className="usage-bar-track">
+                        <div
+                          className={`usage-bar-fill ${barClass}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
 
-              <footer className="site-card-actions">
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => setEmbedSite(site)}
-                >
-                  Embed Code
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => openEditForm(site)}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => handleToggleActive(site)}
-                >
-                  {site.is_active ? "Pause" : "Activate"}
-                </button>
-                <button
-                  type="button"
-                  className="btn-danger"
-                  onClick={() => handleDeleteSite(site)}
-                >
-                  Delete
-                </button>
-              </footer>
-            </article>
-          ))}
+                <footer className="site-card-actions">
+                  <button
+                    type="button"
+                    className="btn-primary btn-sm"
+                    onClick={() => setEmbedSite(site)}
+                  >
+                    <Icon name="code" size={14} />
+                    <span>Embed Code</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => openEditForm(site)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => handleToggleActive(site)}
+                  >
+                    {site.is_active ? "Pause" : "Activate"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-danger btn-sm"
+                    onClick={() => handleDeleteSite(site)}
+                  >
+                    <Icon name="trash" size={14} />
+                  </button>
+                </footer>
+              </article>
+            );
+          })}
         </section>
       )}
 
-      <EmbedCodeModal site={embedSite} onClose={() => setEmbedSite(null)} />
+      <EmbedCodeModal
+        site={embedSite}
+        onClose={() => setEmbedSite(null)}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

@@ -3,104 +3,209 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Contact Us — FormGate Demo</title>
+    <title>Contact — FormGate Studio Demo</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Jost:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("formgate_demo_theme");
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var theme =
+            saved === "dark" || saved === "light"
+              ? saved
+              : prefersDark
+              ? "dark"
+              : "light";
+          document.documentElement.setAttribute("data-theme", theme);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <main class="container">
-      <section class="card">
-        <header class="card-header">
-          <span class="badge">FormGate Demo</span>
-          <h1>Get in Touch</h1>
-          <p class="subtitle">
-            Send a message using this static HTML form powered by your own
-            FormGate Cloudflare Worker backend.
+    <header class="site-header">
+      <div class="header-inner">
+        <div class="fg-logo">
+          <svg
+            width="32"
+            height="32"
+            viewBox="0 0 36 36"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+          >
+            <rect
+              x="1"
+              y="1"
+              width="34"
+              height="34"
+              rx="9"
+              class="fg-logo-bg"
+            />
+            <path
+              d="M10.5 25V12.5C10.5 11.3954 11.3954 10.5 12.5 10.5H25.5V14H14V17.5H22.5V21H14V25H10.5Z"
+              class="fg-logo-glyph"
+            />
+            <rect
+              x="21.5"
+              y="21.5"
+              width="4"
+              height="3.5"
+              rx="0.75"
+              class="fg-logo-glyph"
+            />
+          </svg>
+          <span class="fg-wordmark">FormGate</span>
+          <span class="fg-pill">LIVE DEMO</span>
+        </div>
+
+        <button
+          type="button"
+          id="theme-toggle"
+          class="theme-btn"
+          aria-label="Toggle light and dark theme"
+        >
+          <span id="theme-label">Dark Mode</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="page-stage">
+      <div class="split-grid">
+        <!-- Left Column: Editorial Intro & Trust Details -->
+        <section class="intro-column">
+          <span class="eyebrow">Direct Contact</span>
+          <h1>Let&apos;s start a conversation.</h1>
+          <p class="lead">
+            This static GitHub Pages form delivers directly through your private
+            FormGate Cloudflare Worker — zero exposed API keys, protected
+            against spam, and archived in your Admin Studio.
           </p>
-        </header>
 
-        <form id="contact-form" novalidate>
-          <!-- Honeypot field: hidden from human visitors, catches simple spam bots -->
-          <div class="hp-field" aria-hidden="true">
-            <label for="website">Website</label>
-            <input
-              type="text"
-              id="website"
-              name="website"
-              tabindex="-1"
-              autocomplete="off"
-            />
-          </div>
+          <ul class="feature-list">
+            <li>
+              <span class="feature-dot" aria-hidden="true"></span>
+              <div>
+                <strong>Bot &amp; Spam Shielded</strong>
+                <p>Protected by Cloudflare Turnstile, honeypot traps, and hashed-IP rate limiting.</p>
+              </div>
+            </li>
+            <li>
+              <span class="feature-dot" aria-hidden="true"></span>
+              <div>
+                <strong>Instant Delivery</strong>
+                <p>Stored safely in PostgreSQL and delivered straight to your inbox via Resend.</p>
+              </div>
+            </li>
+            <li>
+              <span class="feature-dot" aria-hidden="true"></span>
+              <div>
+                <strong>100% Customisable</strong>
+                <p>Style any form on any website with your own typography, colors, and layout.</p>
+              </div>
+            </li>
+          </ul>
+        </section>
 
-          <div class="field">
-            <label for="name">Your Name <span class="required">*</span></label>
-            <input
-              type="text"
-              id="name"
-              name="name"
-              placeholder="Jane Doe"
-              required
-              maxlength="100"
-            />
-            <span class="field-error" data-error-for="name"></span>
-          </div>
+        <!-- Right Column: Refined Contact Card -->
+        <section class="card">
+          <form id="contact-form" novalidate>
+            <!-- Honeypot field: hidden from human visitors, catches simple spam bots -->
+            <div class="hp-field" aria-hidden="true">
+              <label for="website">Website</label>
+              <input
+                type="text"
+                id="website"
+                name="website"
+                tabindex="-1"
+                autocomplete="off"
+              />
+            </div>
 
-          <div class="field">
-            <label for="email">Email Address <span class="required">*</span></label>
-            <input
-              type="email"
-              id="email"
-              name="email"
-              placeholder="jane@example.com"
-              required
-              maxlength="254"
-            />
-            <span class="field-error" data-error-for="email"></span>
-          </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="name">Your Name <span class="required">*</span></label>
+                <input
+                  type="text"
+                  id="name"
+                  name="name"
+                  placeholder="Jane Doe"
+                  required
+                  maxlength="100"
+                />
+                <span class="field-error" data-error-for="name"></span>
+              </div>
 
-          <div class="field">
-            <label for="subject">Subject</label>
-            <input
-              type="text"
-              id="subject"
-              name="subject"
-              placeholder="Question about your website"
-              maxlength="150"
-            />
-            <span class="field-error" data-error-for="subject"></span>
-          </div>
+              <div class="field">
+                <label for="email">Email Address <span class="required">*</span></label>
+                <input
+                  type="email"
+                  id="email"
+                  name="email"
+                  placeholder="jane@example.com"
+                  required
+                  maxlength="254"
+                />
+                <span class="field-error" data-error-for="email"></span>
+              </div>
+            </div>
 
-          <div class="field">
-            <label for="message">Message <span class="required">*</span></label>
-            <textarea
-              id="message"
-              name="message"
-              rows="5"
-              placeholder="Write your message here..."
-              required
-              maxlength="5000"
-            ></textarea>
-            <span class="field-error" data-error-for="message"></span>
-          </div>
+            <div class="field">
+              <label for="subject">Subject</label>
+              <input
+                type="text"
+                id="subject"
+                name="subject"
+                placeholder="Project inquiry or question"
+                maxlength="150"
+              />
+              <span class="field-error" data-error-for="subject"></span>
+            </div>
 
-          <!-- Cloudflare Turnstile bot-protection widget (uses your PUBLIC Site Key) -->
-          <div class="turnstile-container">
+            <div class="field">
+              <label for="message">Message <span class="required">*</span></label>
+              <textarea
+                id="message"
+                name="message"
+                rows="5"
+                placeholder="Tell us what you're working on..."
+                required
+                maxlength="5000"
+              ></textarea>
+              <span class="field-error" data-error-for="message"></span>
+            </div>
+
+            <!-- Cloudflare Turnstile bot-protection widget (PUBLIC Site Key) -->
+            <div class="turnstile-container">
+              <div
+                class="cf-turnstile"
+                data-sitekey="0x4AAAAAAGXxYi45DsrmvA7Y"
+                data-theme="auto"
+              ></div>
+              <span class="field-error" data-error-for="turnstile"></span>
+            </div>
+
+            <button type="submit" id="submit-btn">Send Message</button>
+
             <div
-              class="cf-turnstile"
-              data-sitekey="0x4AAAAAAGXxYi45DsrmvA7Y"
-              data-theme="light"
+              id="form-status"
+              class="status"
+              role="status"
+              aria-live="polite"
+              hidden
             ></div>
-            <span class="field-error" data-error-for="turnstile"></span>
-          </div>
-
-          <button type="submit" id="submit-btn">Send Message</button>
-
-          <!-- Status banner for success or error messages -->
-          <div id="form-status" class="status" role="status" aria-live="polite" hidden></div>
-        </form>
-      </section>
+          </form>
+        </section>
+      </div>
     </main>
 
-    <!-- Official Cloudflare Turnstile script -->
     <script
       src="https://challenges.cloudflare.com/turnstile/v0/api.js"
       async
